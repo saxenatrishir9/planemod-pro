@@ -1,0 +1,331 @@
+/**
+ * Empirical & closed-form SI physics:
+ * - ISA Atmosphere (troposphere lapse + tropopause clamp + Sutherland viscosity)
+ * - Wing derived geometry
+ * - Torenbeek fuselage wetted area & Raymer C_D0 buildup
+ * - Coupled structural weight snowball loop
+ * - Gagg-Farrar piston power lapse, V_S1, RoC, and Breguet range & endurance
+ */
+
+import {
+  MATERIAL_FACTORS,
+  type AircraftConfig,
+  type AtmosphereState,
+  type FlightState,
+  type WeightBreakdown,
+  type WingDerivedGeometry,
+} from './types.ts';
+
+export const G0 = 9.80665;
+export const R_AIR = 287.058;
+export const GAMMA = 1.4;
+export const T0 = 288.15;
+export const P0 = 101325.0;
+export const RHO0 = 1.225;
+export const LAPSE = 0.0065;
+export const H_TROPOPAUSE = 11000.0;
+export const T_TROPOPAUSE = 216.65;
+
+const DEG_TO_RAD = Math.PI / 180.0;
+
+/**
+ * Compute ISA atmospheric properties at geometric altitude h_m [m].
+ * Troposphere up to 11,000 m, isothermal stratosphere above.
+ */
+export function isaAtmosphere(h_m: number): AtmosphereState {
+  let T: number;
+  let P: number;
+  if (h_m <= H_TROPOPAUSE) {
+    T = T0 - LAPSE * h_m;
+    P = P0 * Math.pow(T / T0, G0 / (R_AIR * LAPSE));
+  } else {
+    T = T_TROPOPAUSE;
+    const pTrop = P0 * Math.pow(T / T0, G0 / (R_AIR * LAPSE));
+    P = pTrop * Math.exp((-G0 * (h_m - H_TROPOPAUSE)) / (R_AIR * T));
+  }
+  const rho = P / (R_AIR * T);
+  const mu =
+    1.716e-5 *
+    Math.pow(T / 273.15, 1.5) *
+    ((273.15 + 110.4) / (T + 110.4));
+  const a_ms = Math.sqrt(GAMMA * R_AIR * T);
+  return { T_K: T, P_Pa: P, rho, mu, a_ms };
+}
+
+/**
+ * Compute derived trapezoidal wing parameters (AR, chords, MAC, tip coordinates, wing AC).
+ */
+export function wingDerived(c: AircraftConfig): WingDerivedGeometry {
+  const b = c.span_m;
+  const S = c.area_m2;
+  const lam = c.taper_ratio;
+
+  const ar = (b * b) / S;
+  const c_r = (2.0 * S) / (b * (1.0 + lam));
+  const c_t = c_r * lam;
+  const mac = ((2.0 / 3.0) * c_r * (1.0 + lam + lam * lam)) / (1.0 + lam);
+
+  const sweep_rad = c.sweep_qc_deg * DEG_TO_RAD;
+  const dihedral_rad = c.dihedral_deg * DEG_TO_RAD;
+
+  const y_tip = b / 2.0;
+  const x_qc_root = c.x_le_root_m + 0.25 * c_r;
+  const x_le_tip = x_qc_root + y_tip * Math.tan(sweep_rad) - 0.25 * c_t;
+  const z_tip = y_tip * Math.tan(dihedral_rad);
+
+  const y_mac = ((b / 6.0) * (1.0 + 2.0 * lam)) / (1.0 + lam);
+  const tan_le = (x_le_tip - c.x_le_root_m) / y_tip;
+  const x_ac_w = c.x_le_root_m + y_mac * tan_le + 0.25 * mac;
+
+  return {
+    ar,
+    c_r,
+    c_t,
+    mac,
+    sweep_rad,
+    dihedral_rad,
+    x_le_tip,
+    z_tip,
+    x_ac_w,
+  };
+}
+
+/**
+ * Torenbeek approximation for fuselage wetted area [m^2].
+ */
+export function fuselageWettedArea(l_f: number, d_f: number): number {
+  const f = l_f / d_f;
+  return (
+    Math.PI *
+    d_f *
+    l_f *
+    Math.pow(1.0 - 2.0 / f, 2.0 / 3.0) *
+    (1.0 + 1.0 / (f * f))
+  );
+}
+
+/**
+ * Coupled structural weight snowball loop anchored to the C172S baseline (743 kg empty).
+ * Iterates until |Delta m_tot| < 0.01 kg (up to 50 iterations).
+ */
+export function coupledWeight(
+  c: AircraftConfig,
+  wd: WingDerivedGeometry,
+): WeightBreakdown {
+  const k_mat = MATERIAL_FACTORS[c.material];
+  const S0 = 16.17;
+  const AR0 = (11.0 * 11.0) / 16.17;
+  const tc0 = 0.12;
+  const Nz0 = 5.7;
+  const mtot0 = 1157.0;
+  const f0 = 8.28 / 1.15;
+  const swet_f0 = fuselageWettedArea(8.28, 1.15);
+  const stail0 = 2.0 + 1.04;
+  const pmax0 = 134226.0;
+
+  const f = c.fuselage_length_m / c.fuselage_diameter_m;
+  const swet_f = fuselageWettedArea(c.fuselage_length_m, c.fuselage_diameter_m);
+
+  const m_fuselage_kg =
+    k_mat * 135.0 * Math.pow(swet_f / swet_f0, 1.086) * Math.pow(f0 / f, 0.051);
+  const m_tail_kg =
+    k_mat * 22.0 * Math.pow((c.h_area_m2 + c.v_area_m2) / stail0, 0.85);
+  const m_prop_kg = 175.0 * Math.pow(c.max_power_sl_w / pmax0, 0.78);
+  const m_systems_kg = 306.0;
+
+  const wingGeomFactor =
+    k_mat *
+    105.0 *
+    Math.pow(c.area_m2 / S0, 0.758) *
+    Math.pow(wd.ar / AR0, 0.6) *
+    Math.pow(1.0 / Math.cos(wd.sweep_rad), 0.9) *
+    Math.pow(tc0 / c.thickness_ratio, 0.3);
+
+  let m_tot = mtot0;
+  let m_wing_kg = wingGeomFactor;
+  let m_empty_kg =
+    m_wing_kg + m_fuselage_kg + m_tail_kg + m_prop_kg + m_systems_kg;
+
+  for (let i = 0; i < 50; i++) {
+    m_wing_kg =
+      wingGeomFactor * Math.pow((c.ult_load_factor * m_tot) / (Nz0 * mtot0), 0.49);
+    m_empty_kg =
+      m_wing_kg + m_fuselage_kg + m_tail_kg + m_prop_kg + m_systems_kg;
+    const m_new = m_empty_kg + c.fuel_mass_kg + c.payload_mass_kg;
+    if (Math.abs(m_new - m_tot) < 0.01) {
+      m_tot = m_new;
+      break;
+    }
+    m_tot = m_new;
+  }
+
+  return {
+    m_empty_kg,
+    m_tot_kg: m_tot,
+    m_wing_kg,
+    m_fuselage_kg,
+    m_tail_kg,
+    m_prop_kg,
+    m_systems_kg,
+    weight_n: m_tot * G0,
+  };
+}
+
+/**
+ * Raymer component buildup for zero-lift parasite drag coefficient C_D0.
+ */
+export function parasiteDragCd0(
+  c: AircraftConfig,
+  wd: WingDerivedGeometry,
+  atm: AtmosphereState,
+  airspeed_ms: number,
+): number {
+  const { rho, mu, a_ms } = atm;
+  const V = airspeed_ms;
+  const M = V / a_ms;
+
+  const cf = (re: number): number => {
+    const logRe = Math.log10(Math.max(re, 1e4));
+    return (
+      0.455 /
+      (Math.pow(logRe, 2.58) * Math.pow(1.0 + 0.144 * M * M, 0.65))
+    );
+  };
+
+  const re_w = (rho * V * wd.mac) / mu;
+  const re_f = (rho * V * c.fuselage_length_m) / mu;
+  const c_h = c.h_area_m2 / c.h_span_m;
+  const c_v = c.v_area_m2 / c.v_span_m;
+  const re_h = (rho * V * c_h) / mu;
+  const re_v = (rho * V * c_v) / mu;
+
+  const tc_w = c.thickness_ratio;
+  const xcm = c.max_thickness_loc;
+  const machSweepFactor = Math.max(
+    1.0,
+    1.34 * Math.pow(M, 0.18) * Math.pow(Math.cos(wd.sweep_rad), 0.28),
+  );
+  const machPlainFactor = Math.max(1.0, 1.34 * Math.pow(M, 0.18));
+
+  const ff_w =
+    (1.0 + (0.6 / xcm) * tc_w + 100.0 * Math.pow(tc_w, 4)) * machSweepFactor;
+
+  const f = c.fuselage_length_m / c.fuselage_diameter_m;
+  const ff_f = 1.0 + 60.0 / Math.pow(f, 3) + f / 400.0;
+
+  const ff_h =
+    (1.0 + (0.6 / 0.3) * c.h_tc_ratio + 100.0 * Math.pow(c.h_tc_ratio, 4)) *
+    machPlainFactor;
+  const ff_v =
+    (1.0 + (0.6 / 0.3) * c.v_tc_ratio + 100.0 * Math.pow(c.v_tc_ratio, 4)) *
+    machPlainFactor;
+
+  const s_exp = Math.max(
+    0.5 * c.area_m2,
+    c.area_m2 - wd.c_r * c.fuselage_diameter_m,
+  );
+  const swet_w = s_exp * (1.977 + 0.52 * tc_w);
+  const swet_f = fuselageWettedArea(c.fuselage_length_m, c.fuselage_diameter_m);
+  const swet_h = c.h_area_m2 * (1.977 + 0.52 * c.h_tc_ratio);
+  const swet_v = c.v_area_m2 * (1.977 + 0.52 * c.v_tc_ratio);
+
+  const cleanArea =
+    cf(re_w) * ff_w * 1.0 * swet_w +
+    cf(re_f) * ff_f * 1.0 * swet_f +
+    cf(re_h) * ff_h * 1.04 * swet_h +
+    cf(re_v) * ff_v * 1.04 * swet_v;
+
+  const cd0Clean = (1.07 * cleanArea) / c.area_m2;
+  const f_gear = c.retractable_gear ? 0.0 : 0.162;
+  // Fixed drag areas (D/q): landing gear + wing struts (0.045) + cooling (0.040)
+  return cd0Clean + (f_gear + 0.045 + 0.04) / c.area_m2;
+}
+
+/**
+ * Gagg-Farrar altitude power lapse for naturally aspirated piston engine [W].
+ */
+export function shaftPowerAvailable(
+  max_power_sl_w: number,
+  rho: number,
+): number {
+  return max_power_sl_w * Math.max(0.0, (rho / RHO0 - 0.12) / 0.88);
+}
+
+/**
+ * Clean stall speed V_S1 [m/s] using 3D wing CL_max estimate.
+ */
+export function stallSpeed(
+  weight_n: number,
+  rho: number,
+  area_m2: number,
+  cl_max_section: number,
+  sweep_rad: number,
+): number {
+  const cl_max_3d = 0.9 * cl_max_section * Math.cos(sweep_rad);
+  return Math.sqrt((2.0 * weight_n) / (rho * area_m2 * cl_max_3d));
+}
+
+export interface PerformanceMetrics {
+  p_shaft_w: number;
+  p_avail_w: number;
+  p_req_w: number;
+  roc_ms: number;
+  v_stall_ms: number;
+  range_km: number;
+  endurance_hr: number;
+}
+
+/**
+ * Compute piston-propeller performance metrics (RoC, V_S1, Breguet Range & Endurance).
+ */
+export function computePerformance(
+  c: AircraftConfig,
+  flight: FlightState,
+  atm: AtmosphereState,
+  wd: WingDerivedGeometry,
+  weights: WeightBreakdown,
+  cl: number,
+  cd_total: number,
+  drag_n: number,
+): PerformanceMetrics {
+  const p_shaft_w = shaftPowerAvailable(c.max_power_sl_w, atm.rho);
+  const p_avail_w = c.prop_efficiency * p_shaft_w;
+  const p_req_w = drag_n * flight.airspeed_ms;
+  const roc_ms = (p_avail_w - p_req_w) / weights.weight_n;
+  const v_stall_ms = stallSpeed(
+    weights.weight_n,
+    atm.rho,
+    c.area_m2,
+    c.cl_max_section,
+    wd.sweep_rad,
+  );
+
+  const ld = cd_total > 0 ? cl / cd_total : 0.0;
+  const m_usable = Math.max(0.0, c.fuel_mass_kg - c.reserve_fuel_kg);
+  const m_final = weights.m_tot_kg - m_usable;
+
+  let range_km = 0.0;
+  let endurance_hr = 0.0;
+
+  if (cl > 0.05 && m_final > 0.0) {
+    const propSpecific = c.prop_efficiency / (G0 * c.bsfc_kg_per_ws);
+    range_km =
+      (propSpecific * ld * Math.log(weights.m_tot_kg / m_final)) / 1000.0;
+    endurance_hr =
+      (propSpecific *
+        (Math.pow(cl, 1.5) / cd_total) *
+        Math.sqrt(2.0 * atm.rho * c.area_m2) *
+        (1.0 / Math.sqrt(m_final * G0) - 1.0 / Math.sqrt(weights.weight_n))) /
+      3600.0;
+  }
+
+  return {
+    p_shaft_w,
+    p_avail_w,
+    p_req_w,
+    roc_ms,
+    v_stall_ms,
+    range_km,
+    endurance_hr,
+  };
+}
