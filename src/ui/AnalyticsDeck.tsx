@@ -1,0 +1,264 @@
+import { useDeferredValue, useMemo, useState } from 'react';
+import { sweepDragPolar, sweepPowerCurve } from '../physics/analyze.ts';
+import { useAircraftStore } from '../store/useAircraftStore.ts';
+import { PlotlyChart } from './PlotlyChart.tsx';
+import { formatQuantity, toDisplay, unitLabel } from './units.ts';
+
+interface KpiCardProps {
+  label: string;
+  value: string;
+  sub?: string;
+  accentClass?: string;
+}
+
+function KpiCard({
+  label,
+  value,
+  sub,
+  accentClass = 'text-slate-100',
+}: KpiCardProps) {
+  return (
+    <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2">
+      <div className="truncate text-[10px] font-medium tracking-wider text-slate-400 uppercase">
+        {label}
+      </div>
+      <div className={`mt-0.5 truncate font-mono text-sm font-semibold ${accentClass}`}>
+        {value}
+      </div>
+      {sub && <div className="truncate text-[10px] text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+export function AnalyticsDeck() {
+  const [collapsed, setCollapsed] = useState(false);
+
+  const config = useAircraftStore((s) => s.config);
+  const flight = useAircraftStore((s) => s.flight);
+  const output = useAircraftStore((s) => s.output);
+  const unitSystem = useAircraftStore((s) => s.unitSystem);
+
+  // Defer sweep chart computations so 3D slider dragging stays at 60 FPS
+  const deferredConfig = useDeferredValue(config);
+  const deferredFlight = useDeferredValue(flight);
+
+  const polarPoints = useMemo(
+    () => sweepDragPolar(deferredConfig, deferredFlight, -4, 16, 21),
+    [deferredConfig, deferredFlight],
+  );
+
+  const powerPoints = useMemo(
+    () => sweepPowerCurve(deferredConfig, deferredFlight, undefined, 95, 25),
+    [deferredConfig, deferredFlight],
+  );
+
+  // 1. Drag Polar traces & layout
+  const polarData = useMemo(
+    () => [
+      {
+        x: polarPoints.map((p) => p.cd_total),
+        y: polarPoints.map((p) => p.cl),
+        type: 'scatter' as const,
+        mode: 'lines' as const,
+        name: 'Drag Polar',
+        line: { color: '#38bdf8', width: 2 },
+        hovertemplate: 'CD: %{x:.4f}<br>CL: %{y:.3f}<extra></extra>',
+      },
+      {
+        x: [output.cd_total],
+        y: [output.cl],
+        type: 'scatter' as const,
+        mode: 'markers' as const,
+        name: 'Operating Pt',
+        marker: {
+          color: '#f59e0b',
+          size: 8,
+          line: { color: '#ffffff', width: 1.5 },
+        },
+        hovertemplate: 'Now: CD=%{x:.4f}, CL=%{y:.3f}<extra></extra>',
+      },
+    ],
+    [polarPoints, output.cd_total, output.cl],
+  );
+
+  const polarLayout = useMemo(
+    () => ({
+      title: { text: 'Drag Polar (C_L vs C_D)', font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
+      showlegend: false,
+      xaxis: { title: { text: 'C_D', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+      yaxis: { title: { text: 'C_L', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+    }),
+    [],
+  );
+
+  // 2. Power Curve traces & layout
+  const speedUnit = unitLabel('airspeed', unitSystem);
+  const powerUnit = unitLabel('power', unitSystem);
+
+  const powerData = useMemo(
+    () => [
+      {
+        x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
+        y: powerPoints.map((p) => toDisplay(p.p_avail_w, 'power', unitSystem)),
+        type: 'scatter' as const,
+        mode: 'lines' as const,
+        name: 'P_avail',
+        line: { color: '#10b981', width: 2, dash: 'dash' as const },
+        hovertemplate: `P_avail: %{y:.1f} ${powerUnit}<extra></extra>`,
+      },
+      {
+        x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
+        y: powerPoints.map((p) => toDisplay(p.p_req_w, 'power', unitSystem)),
+        type: 'scatter' as const,
+        mode: 'lines' as const,
+        name: 'P_req',
+        line: { color: '#38bdf8', width: 2 },
+        hovertemplate: `V: %{x:.1f} ${speedUnit}<br>P_req: %{y:.1f} ${powerUnit}<extra></extra>`,
+      },
+      {
+        x: [toDisplay(flight.airspeed_ms, 'airspeed', unitSystem)],
+        y: [toDisplay(output.p_req_w, 'power', unitSystem)],
+        type: 'scatter' as const,
+        mode: 'markers' as const,
+        name: 'Current V',
+        marker: {
+          color: '#f59e0b',
+          size: 8,
+          line: { color: '#ffffff', width: 1.5 },
+        },
+        hovertemplate: `Now: %{x:.1f} ${speedUnit}, %{y:.1f} ${powerUnit}<extra></extra>`,
+      },
+    ],
+    [powerPoints, unitSystem, powerUnit, speedUnit, flight.airspeed_ms, output.p_req_w],
+  );
+
+  const powerLayout = useMemo(
+    () => ({
+      title: { text: `Power Curve (${powerUnit} vs ${speedUnit})`, font: { size: 11, color: '#cbd5e1' }, x: 0.02 },
+      showlegend: true,
+      legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
+      xaxis: { title: { text: `Airspeed (${speedUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+      yaxis: { title: { text: `Power (${powerUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+    }),
+    [powerUnit, speedUnit],
+  );
+
+  // 3. Spanwise Lift Distribution traces & layout
+  const spanUnit = unitLabel('length', unitSystem);
+  const halfSpanDisp = toDisplay(config.span_m * 0.5, 'length', unitSystem);
+
+  const spanData = useMemo(
+    () => [
+      {
+        x: output.spanwise_y_m.map((y) => toDisplay(y, 'length', unitSystem)),
+        y: output.spanwise_cl,
+        type: 'scatter' as const,
+        mode: 'lines' as const,
+        fill: 'tozeroy' as const,
+        fillcolor: 'rgba(34, 211, 238, 0.14)',
+        name: 'c_l(y)',
+        line: { color: '#22d3ee', width: 2 },
+        hovertemplate: `y: %{x:.2f} ${spanUnit}<br>c_l: %{y:.3f}<extra></extra>`,
+      },
+      {
+        x: [-halfSpanDisp, halfSpanDisp],
+        y: [config.cl_max_section, config.cl_max_section],
+        type: 'scatter' as const,
+        mode: 'lines' as const,
+        name: 'c_l,max',
+        line: { color: '#ef4444', width: 1.5, dash: 'dash' as const },
+        hovertemplate: 'c_l,max: %{y:.2f}<extra></extra>',
+      },
+    ],
+    [output.spanwise_y_m, output.spanwise_cl, unitSystem, spanUnit, halfSpanDisp, config.cl_max_section],
+  );
+
+  const spanLayout = useMemo(
+    () => ({
+      title: { text: `Spanwise Lift c_l(y)`, font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
+      showlegend: false,
+      xaxis: { title: { text: `Span y (${spanUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+      yaxis: { title: { text: 'Section c_l', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+    }),
+    [spanUnit],
+  );
+
+  const vStallEas =
+    output.v_stall_ms * Math.sqrt(output.atmosphere.rho / 1.225);
+  const smPercent = output.static_margin * 100.0;
+  const smColor =
+    smPercent < 0
+      ? 'text-red-400'
+      : smPercent < 5
+        ? 'text-amber-400'
+        : 'text-emerald-400';
+
+  return (
+    <section className="flex shrink-0 flex-col border-t border-slate-800 bg-slate-950/95">
+      {/* Top Bar: 6 KPI Cards + Collapse Toggle */}
+      <div className="flex items-stretch gap-2 px-3 py-2">
+        <div className="grid flex-1 grid-cols-6 gap-2">
+          <KpiCard
+            label="L/D Ratio"
+            value={output.ld_ratio.toFixed(2)}
+            sub={`CL ${output.cl.toFixed(3)} · CD ${output.cd_total.toFixed(4)}`}
+            accentClass="text-sky-300"
+          />
+          <KpiCard
+            label="MTOW"
+            value={formatQuantity(output.weights.m_tot_kg, 'mass', unitSystem, unitSystem === 'si' ? 1 : 0)}
+            sub={`Empty ${formatQuantity(output.weights.m_empty_kg, 'mass', unitSystem, 0)}`}
+          />
+          <KpiCard
+            label="Rate of Climb"
+            value={formatQuantity(output.roc_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0)}
+            sub={`P_avail ${formatQuantity(output.p_avail_w, 'power', unitSystem, 1)}`}
+            accentClass={output.roc_ms < 0 ? 'text-amber-400' : 'text-emerald-400'}
+          />
+          <KpiCard
+            label="V_S1 Stall (EAS)"
+            value={formatQuantity(vStallEas, 'airspeed', unitSystem, 1)}
+            sub={`TAS ${formatQuantity(output.v_stall_ms, 'airspeed', unitSystem, 1)} · c_l ${output.max_section_cl.toFixed(2)}/${config.cl_max_section.toFixed(2)}`}
+            accentClass={output.is_stalled ? 'text-red-400' : 'text-slate-100'}
+          />
+          <KpiCard
+            label="Static Margin"
+            value={`${smPercent.toFixed(1)}%`}
+            sub={`x_NP ${formatQuantity(output.x_np_m, 'length', unitSystem, 2)}`}
+            accentClass={smColor}
+          />
+          <KpiCard
+            label="Range & Endurance"
+            value={formatQuantity(output.range_km, 'range', unitSystem, 0)}
+            sub={`${output.endurance_hr.toFixed(2)} hr endurance`}
+            accentClass="text-cyan-300"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          className="flex w-20 shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-900/75 px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+        >
+          <span>{collapsed ? 'Show' : 'Hide'}</span>
+          <span className="text-[10px] text-slate-500">Charts</span>
+        </button>
+      </div>
+
+      {/* 3 Live Plotly Charts */}
+      {!collapsed && (
+        <div className="grid h-[215px] grid-cols-3 gap-2 border-t border-slate-800/80 px-3 py-2">
+          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
+            <PlotlyChart data={polarData} layout={polarLayout} />
+          </div>
+          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
+            <PlotlyChart data={powerData} layout={powerLayout} />
+          </div>
+          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
+            <PlotlyChart data={spanData} layout={spanLayout} />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

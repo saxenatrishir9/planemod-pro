@@ -94,12 +94,13 @@ export function wingDerived(c: AircraftConfig): WingDerivedGeometry {
  * Torenbeek approximation for fuselage wetted area [m^2].
  */
 export function fuselageWettedArea(l_f: number, d_f: number): number {
-  const f = l_f / d_f;
+  const f = l_f / Math.max(d_f, 1e-6);
+  const finenessTerm = Math.max(0.05, 1.0 - 2.0 / f);
   return (
     Math.PI *
     d_f *
     l_f *
-    Math.pow(1.0 - 2.0 / f, 2.0 / 3.0) *
+    Math.pow(finenessTerm, 2.0 / 3.0) *
     (1.0 + 1.0 / (f * f))
   );
 }
@@ -120,7 +121,7 @@ export function coupledWeight(
   const mtot0 = 1157.0;
   const f0 = 8.28 / 1.15;
   const swet_f0 = fuselageWettedArea(8.28, 1.15);
-  const stail0 = 2.0 + 1.04;
+  const stail0 = 3.35 + 1.73;
   const pmax0 = 134226.0;
 
   const f = c.fuselage_length_m / c.fuselage_diameter_m;

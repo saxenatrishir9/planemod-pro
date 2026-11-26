@@ -28,11 +28,11 @@ BASE_C172S = {
     "x_le_root_m": 2.15,
     "fuselage_length_m": 8.28,
     "fuselage_diameter_m": 1.15,
-    "h_area_m2": 2.00,
+    "h_area_m2": 3.35,
     "h_span_m": 3.45,
     "h_arm_m": 4.45,
     "h_tc_ratio": 0.09,
-    "v_area_m2": 1.04,
+    "v_area_m2": 1.73,
     "v_span_m": 1.50,
     "v_tc_ratio": 0.09,
     "retractable_gear": False,
@@ -96,7 +96,7 @@ def coupled_weight(c: dict, wd: dict) -> dict:
     S0, AR0, tc0, Nz0, mtot0 = 16.17, (11.0**2) / 16.17, 0.12, 5.7, 1157.0
     f0 = 8.28 / 1.15
     swet_f0 = fuselage_wetted_area(8.28, 1.15)
-    stail0, pmax0 = 2.00 + 1.04, 134226.0
+    stail0, pmax0 = 3.35 + 1.73, 134226.0
 
     f = c["fuselage_length_m"] / c["fuselage_diameter_m"]
     swet_f = fuselage_wetted_area(c["fuselage_length_m"], c["fuselage_diameter_m"])

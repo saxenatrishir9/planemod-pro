@@ -1,6 +1,7 @@
 /**
  * Procedural NACA 4-digit airfoil cross-section generator.
- * Produces closed, cosine-clustered (x/c, z/c) perimeter loops for 3D lofting.
+ * Produces closed, cosine-clustered (x/c, z/c) perimeter loops for full airfoils
+ * as well as chordwise-sliced structural boxes and hinged control surfaces.
  */
 
 export interface AirfoilPoint2D {
@@ -35,11 +36,52 @@ export function parseNaca4Code(
   return { m, p, t };
 }
 
+function evalNaca4AtXi(
+  xi: number,
+  m: number,
+  p: number,
+  t: number,
+): { upper: AirfoilPoint2D; lower: AirfoilPoint2D; zCamber: number; yt: number } {
+  const xc = Math.max(0.0, Math.min(1.0, xi));
+  const yt =
+    5.0 *
+    t *
+    (0.2969 * Math.sqrt(xc) -
+      0.126 * xc -
+      0.3516 * xc * xc +
+      0.2843 * xc * xc * xc -
+      0.1036 * xc * xc * xc * xc);
+
+  let zc = 0.0;
+  let dzc = 0.0;
+  if (m > 0.0 && p > 0.0 && p < 1.0) {
+    if (xc < p) {
+      zc = (m / (p * p)) * (2.0 * p * xc - xc * xc);
+      dzc = ((2.0 * m) / (p * p)) * (p - xc);
+    } else {
+      const oneMinusP = 1.0 - p;
+      zc =
+        (m / (oneMinusP * oneMinusP)) *
+        (1.0 - 2.0 * p + 2.0 * p * xc - xc * xc);
+      dzc = ((2.0 * m) / (oneMinusP * oneMinusP)) * (p - xc);
+    }
+  }
+
+  const theta = Math.atan(dzc);
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+
+  return {
+    upper: { x: xc - yt * sinT, z: zc + yt * cosT },
+    lower: { x: xc + yt * sinT, z: zc - yt * cosT },
+    zCamber: zc,
+    yt,
+  };
+}
+
 /**
  * Generate a closed NACA 4-digit perimeter loop of 2*nPointsPerSurface points
- * ordered clockwise in the (x, z) side-view plane:
- *   TE (1, 0) -> upper surface -> LE (0, 0) -> lower surface -> just before TE.
- * Note: uses closed trailing-edge coefficient (-0.1036) for watertight 3D lofting.
+ * ordered TE -> upper surface -> LE -> lower surface -> before TE.
  */
 export function generateNaca4Loop(
   code: string,
@@ -54,51 +96,62 @@ export function generateNaca4Loop(
 
   for (let i = 0; i <= n; i++) {
     const xi = 0.5 * (1.0 - Math.cos((Math.PI * i) / n));
-    const yt =
-      5.0 *
-      t *
-      (0.2969 * Math.sqrt(xi) -
-        0.126 * xi -
-        0.3516 * xi * xi +
-        0.2843 * xi * xi * xi -
-        0.1036 * xi * xi * xi * xi);
-
-    let zc = 0.0;
-    let dzc = 0.0;
-    if (m > 0.0 && p > 0.0 && p < 1.0) {
-      if (xi < p) {
-        zc = (m / (p * p)) * (2.0 * p * xi - xi * xi);
-        dzc = ((2.0 * m) / (p * p)) * (p - xi);
-      } else {
-        const oneMinusP = 1.0 - p;
-        zc =
-          (m / (oneMinusP * oneMinusP)) *
-          (1.0 - 2.0 * p + 2.0 * p * xi - xi * xi);
-        dzc = ((2.0 * m) / (oneMinusP * oneMinusP)) * (p - xi);
-      }
-    }
-
-    const theta = Math.atan(dzc);
-    const sinT = Math.sin(theta);
-    const cosT = Math.cos(theta);
-
-    upper[i] = {
-      x: xi - yt * sinT,
-      z: zc + yt * cosT,
-    };
-    lower[i] = {
-      x: xi + yt * sinT,
-      z: zc - yt * cosT,
-    };
+    const pt = evalNaca4AtXi(xi, m, p, t);
+    upper[i] = pt.upper;
+    lower[i] = pt.lower;
   }
 
-  // Closed loop without duplicating LE (i = 0) or TE (i = n):
-  // TE -> upper (n down to 0) -> lower (1 up to n-1)
   const loop: AirfoilPoint2D[] = [];
   for (let i = n; i >= 0; i--) {
     loop.push(upper[i]);
   }
   for (let i = 1; i < n; i++) {
+    loop.push(lower[i]);
+  }
+  return loop;
+}
+
+/**
+ * Generate a closed chordwise slice loop over [xiStart, xiEnd] (with 2*n points)
+ * for forward wing boxes [0, xiHinge] and hinged control surfaces [xiHinge, 1].
+ * Preserves exact airfoil contour with clean rounded/flat hinge edges.
+ */
+export function generateNaca4SliceLoop(
+  code: string,
+  xiStart: number,
+  xiEnd: number,
+  nPointsPerSurface = 10,
+  thicknessOverride?: number,
+  roundedFrontHinge = false,
+): AirfoilPoint2D[] {
+  const { m, p, t } = parseNaca4Code(code, thicknessOverride);
+  const n = Math.max(4, nPointsPerSurface);
+
+  const upper: AirfoilPoint2D[] = new Array(n + 1);
+  const lower: AirfoilPoint2D[] = new Array(n + 1);
+
+  for (let i = 0; i <= n; i++) {
+    const s = i / n;
+    // Slight cosine clustering near LE when xiStart === 0
+    const u = xiStart === 0 ? 0.5 * (1.0 - Math.cos(Math.PI * s)) : s;
+    const xi = xiStart + u * (xiEnd - xiStart);
+    const pt = evalNaca4AtXi(xi, m, p, t);
+    upper[i] = pt.upper;
+    lower[i] = pt.lower;
+  }
+
+  const loop: AirfoilPoint2D[] = [];
+  for (let i = n; i >= 0; i--) {
+    loop.push(upper[i]);
+  }
+  if (roundedFrontHinge) {
+    const nose = evalNaca4AtXi(xiStart, m, p, t);
+    loop.push({ x: xiStart - Math.min(0.014, nose.yt * 0.75), z: nose.zCamber });
+  }
+  const startLower = xiStart === 0 ? 1 : 0;
+  for (let i = startLower; i <= n; i++) {
+    // Avoid duplicating TE point when xiEnd === 1
+    if (xiEnd === 1 && i === n) continue;
     loop.push(lower[i]);
   }
   return loop;

@@ -14,6 +14,7 @@
     "@react-three/fiber": "^9.8.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/three": "^0.187.0",
+    "plotly.js-basic-dist-min": "^4.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",

@@ -10,12 +10,15 @@ import {
   type NumericInputKey,
   type SolverOutput,
 } from '../physics/types.ts';
+import type { UnitSystem } from '../ui/units.ts';
 
 export interface AircraftStoreState {
   config: AircraftConfig;
   flight: FlightState;
   output: SolverOutput;
+  unitSystem: UnitSystem;
   showCgNp: boolean;
+  showLiftRibbon: boolean;
   setConfigField: <K extends keyof AircraftConfig>(
     key: K,
     value: AircraftConfig[K],
@@ -24,7 +27,9 @@ export interface AircraftStoreState {
     key: K,
     value: FlightState[K],
   ) => void;
+  setUnitSystem: (unitSystem: UnitSystem) => void;
   setShowCgNp: (show: boolean) => void;
+  setShowLiftRibbon: (show: boolean) => void;
   resetToBaseline: () => void;
 }
 
@@ -52,7 +57,9 @@ export const useAircraftStore = create<AircraftStoreState>((set) => ({
   config: { ...C172S_BASELINE_CONFIG },
   flight: { ...C172S_BASELINE_FLIGHT },
   output: analyze(C172S_BASELINE_CONFIG, C172S_BASELINE_FLIGHT),
+  unitSystem: 'si',
   showCgNp: true,
+  showLiftRibbon: true,
 
   setConfigField: (key, value) =>
     set((state) => {
@@ -80,7 +87,9 @@ export const useAircraftStore = create<AircraftStoreState>((set) => ({
       };
     }),
 
+  setUnitSystem: (unitSystem) => set({ unitSystem }),
   setShowCgNp: (showCgNp) => set({ showCgNp }),
+  setShowLiftRibbon: (showLiftRibbon) => set({ showLiftRibbon }),
 
   resetToBaseline: () =>
     set(() => {

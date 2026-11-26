@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import benchmarkData from '../../benchmark/benchmark_cases.json';
 import { analyze, sweepDragPolar, sweepPowerCurve } from './analyze.ts';
 import {
+  C172S_BASELINE,
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
+  INPUT_BOUNDS,
   type AircraftConfig,
   type FlightState,
   type FullAircraftInput,
+  type MaterialType,
+  type NumericInputKey,
+  type SolverOutput,
 } from './types.ts';
 
 interface BenchmarkCase {
@@ -130,7 +135,6 @@ describe('OpenVSP-Lite Physics Engine vs AeroSandbox Benchmark', () => {
   });
 
   it('completes a single analyze() call in < 10 ms', () => {
-    // Warm up JIT
     for (let i = 0; i < 5; i++) {
       analyze(C172S_BASELINE_CONFIG, C172S_BASELINE_FLIGHT);
     }
@@ -143,4 +147,168 @@ describe('OpenVSP-Lite Physics Engine vs AeroSandbox Benchmark', () => {
     const avgMs = (performance.now() - t0) / iterations;
     expect(avgMs).toBeLessThan(10.0);
   });
+});
+
+function assertAllFiniteScalars(out: SolverOutput): void {
+  const scalars: number[] = [
+    out.atmosphere.T_K,
+    out.atmosphere.P_Pa,
+    out.atmosphere.rho,
+    out.atmosphere.mu,
+    out.atmosphere.a_ms,
+    out.wing.ar,
+    out.wing.c_r,
+    out.wing.c_t,
+    out.wing.mac,
+    out.wing.sweep_rad,
+    out.wing.dihedral_rad,
+    out.wing.x_le_tip,
+    out.wing.z_tip,
+    out.wing.x_ac_w,
+    out.weights.m_empty_kg,
+    out.weights.m_tot_kg,
+    out.weights.m_wing_kg,
+    out.weights.m_fuselage_kg,
+    out.weights.m_tail_kg,
+    out.weights.m_prop_kg,
+    out.weights.m_systems_kg,
+    out.weights.weight_n,
+    out.mach,
+    out.q_pa,
+    out.cd0,
+    out.cl,
+    out.cdi,
+    out.cd_total,
+    out.ld_ratio,
+    out.lift_n,
+    out.drag_n,
+    out.cm,
+    out.cm_alpha_per_rad,
+    out.cl_alpha_per_rad,
+    out.x_np_m,
+    out.static_margin,
+    out.max_section_cl,
+    out.p_shaft_w,
+    out.p_avail_w,
+    out.p_req_w,
+    out.v_stall_ms,
+    out.roc_ms,
+    out.range_km,
+    out.endurance_hr,
+  ];
+  for (const v of scalars) {
+    expect(Number.isFinite(v)).toBe(true);
+  }
+  for (const v of out.spanwise_y_m) expect(Number.isFinite(v)).toBe(true);
+  for (const v of out.spanwise_cl) expect(Number.isFinite(v)).toBe(true);
+  for (const v of out.spanwise_chord_m) expect(Number.isFinite(v)).toBe(true);
+}
+
+function assertFullRunFinite(fullInput: FullAircraftInput): void {
+  const { config, flight } = splitInputs(fullInput);
+  const out = analyze(config, flight);
+  assertAllFiniteScalars(out);
+
+  const polar = sweepDragPolar(config, flight);
+  for (const pt of polar) {
+    expect(Number.isFinite(pt.alpha_deg)).toBe(true);
+    expect(Number.isFinite(pt.cl)).toBe(true);
+    expect(Number.isFinite(pt.cd0)).toBe(true);
+    expect(Number.isFinite(pt.cdi)).toBe(true);
+    expect(Number.isFinite(pt.cd_total)).toBe(true);
+    expect(Number.isFinite(pt.ld_ratio)).toBe(true);
+  }
+
+  const power = sweepPowerCurve(config, flight);
+  for (const pt of power) {
+    expect(Number.isFinite(pt.airspeed_ms)).toBe(true);
+    expect(Number.isFinite(pt.cl_required)).toBe(true);
+    expect(Number.isFinite(pt.cd_total)).toBe(true);
+    expect(Number.isFinite(pt.drag_n)).toBe(true);
+    expect(Number.isFinite(pt.p_req_w)).toBe(true);
+    expect(Number.isFinite(pt.p_avail_w)).toBe(true);
+    expect(Number.isFinite(pt.roc_ms)).toBe(true);
+  }
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('Numerical Stability & Bounds Fuzz Suite', () => {
+  const numericKeys = Object.keys(INPUT_BOUNDS) as NumericInputKey[];
+  const nacaPresets = ['2412', '0012', '4412', '2415', '2312'];
+  const materials: MaterialType[] = [
+    'aluminum',
+    'cfrp',
+    'fiberglass',
+    'wood_fabric',
+  ];
+
+  const allMin: FullAircraftInput = { ...C172S_BASELINE };
+  const allMax: FullAircraftInput = { ...C172S_BASELINE };
+  const altMinMax: FullAircraftInput = { ...C172S_BASELINE };
+  const altMaxMin: FullAircraftInput = { ...C172S_BASELINE };
+
+  numericKeys.forEach((k, idx) => {
+    allMin[k] = INPUT_BOUNDS[k].min;
+    allMax[k] = INPUT_BOUNDS[k].max;
+    altMinMax[k] = idx % 2 === 0 ? INPUT_BOUNDS[k].min : INPUT_BOUNDS[k].max;
+    altMaxMin[k] = idx % 2 === 0 ? INPUT_BOUNDS[k].max : INPUT_BOUNDS[k].min;
+  });
+
+  const extremeCorners: Array<{ name: string; input: FullAircraftInput }> = [
+    { name: 'all min bounds (gear down)', input: { ...allMin, retractable_gear: false, material: 'cfrp', naca_code: '0012' } },
+    { name: 'all max bounds (gear up)', input: { ...allMax, retractable_gear: true, material: 'wood_fabric', naca_code: '4412' } },
+    { name: 'alternating min/max bounds', input: { ...altMinMax, retractable_gear: true, material: 'fiberglass', naca_code: '2415' } },
+    { name: 'alternating max/min bounds', input: { ...altMaxMin, retractable_gear: false, material: 'aluminum', naca_code: '2312' } },
+    { name: 'zero fuel & zero reserve', input: { ...C172S_BASELINE, fuel_mass_kg: 0, reserve_fuel_kg: 0 } },
+    { name: 'zero fuel with positive reserve', input: { ...C172S_BASELINE, fuel_mass_kg: 0, reserve_fuel_kg: 50 } },
+    { name: 'max fuel & zero payload', input: { ...C172S_BASELINE, fuel_mass_kg: 600, payload_mass_kg: 0, reserve_fuel_kg: 0 } },
+    { name: 'min area & max span (high AR=125)', input: { ...C172S_BASELINE, area_m2: 5.0, span_m: 25.0 } },
+    { name: 'max area & min span (low AR=0.625)', input: { ...C172S_BASELINE, area_m2: 40.0, span_m: 5.0 } },
+    { name: 'max forward sweep (-15 deg) & min taper', input: { ...C172S_BASELINE, sweep_qc_deg: -15.0, taper_ratio: 0.2 } },
+    { name: 'max aft sweep (+45 deg) & max taper', input: { ...C172S_BASELINE, sweep_qc_deg: 45.0, taper_ratio: 1.0 } },
+    { name: 'max negative dihedral (-10 deg)', input: { ...C172S_BASELINE, dihedral_deg: -10.0 } },
+    { name: 'max positive dihedral (+15 deg)', input: { ...C172S_BASELINE, dihedral_deg: 15.0 } },
+    { name: 'tropopause ceiling (12000 m) & min power', input: { ...C172S_BASELINE, altitude_m: 12000.0, max_power_sl_w: 20000.0 } },
+    { name: 'min airspeed (15 m/s) & max alpha (+20 deg)', input: { ...C172S_BASELINE, airspeed_ms: 15.0, alpha_deg: 20.0 } },
+    { name: 'max airspeed (150 m/s) & min alpha (-10 deg)', input: { ...C172S_BASELINE, airspeed_ms: 150.0, alpha_deg: -10.0 } },
+    { name: 'zero alpha (-0 deg) symmetric NACA 0012', input: { ...C172S_BASELINE, naca_code: '0012', alpha_deg: 0.0 } },
+    { name: 'stubby fuselage (min length 4m, max dia 3m)', input: { ...C172S_BASELINE, fuselage_length_m: 4.0, fuselage_diameter_m: 3.0 } },
+    { name: 'slender fuselage (max length 18m, min dia 0.5m)', input: { ...C172S_BASELINE, fuselage_length_m: 18.0, fuselage_diameter_m: 0.5 } },
+    { name: 'tiny tail & min arm & aft CG', input: { ...C172S_BASELINE, h_area_m2: 0.4, h_span_m: 1.5, h_arm_m: 1.5, x_cg_m: 8.0 } },
+    { name: 'huge tail & max arm & forward CG', input: { ...C172S_BASELINE, h_area_m2: 8.0, h_span_m: 8.0, h_arm_m: 10.0, x_cg_m: 0.5 } },
+    { name: 'min thickness (0.05) & max load factor (9.0)', input: { ...C172S_BASELINE, thickness_ratio: 0.05, ult_load_factor: 9.0, max_thickness_loc: 0.15 } },
+    { name: 'max thickness (0.25) & min cl_max (0.8)', input: { ...C172S_BASELINE, thickness_ratio: 0.25, cl_max_section: 0.8, max_thickness_loc: 0.5 } },
+    { name: 'max power (600 kW) & max prop eff (0.95)', input: { ...C172S_BASELINE, max_power_sl_w: 600000.0, prop_efficiency: 0.95, bsfc_kg_per_ws: 3e-8 } },
+  ];
+
+  for (const corner of extremeCorners) {
+    it(`corner case remains finite: ${corner.name}`, () => {
+      assertFullRunFinite(corner.input);
+    });
+  }
+
+  const rng = mulberry32(20261126);
+  for (let i = 0; i < 200; i++) {
+    const sample: FullAircraftInput = { ...C172S_BASELINE };
+    for (const k of numericKeys) {
+      const { min, max } = INPUT_BOUNDS[k];
+      sample[k] = min + rng() * (max - min);
+    }
+    sample.naca_code = nacaPresets[i % nacaPresets.length];
+    sample.material = materials[i % materials.length];
+    sample.retractable_gear = i % 2 === 0;
+
+    it(`seeded fuzz case #${i + 1} (${sample.naca_code}, ${sample.material}) produces zero NaN/Infinity`, () => {
+      assertFullRunFinite(sample);
+    });
+  }
 });

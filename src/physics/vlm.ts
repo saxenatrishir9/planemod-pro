@@ -371,7 +371,8 @@ function solveLinearSystem(
 
   // Back substitution
   for (let i = n - 1; i >= 0; i--) {
-    const invDiag = 1.0 / A[i * n + i];
+    const diag = A[i * n + i];
+    const invDiag = Math.abs(diag) < 1e-14 ? 0.0 : 1.0 / diag;
     for (let c = 0; c < mCols; c++) {
       let sum = B[i * mCols + c];
       for (let j = i + 1; j < n; j++) {
