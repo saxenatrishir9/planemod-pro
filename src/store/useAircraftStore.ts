@@ -11,6 +11,7 @@ import {
   type SolverOutput,
 } from '../physics/types.ts';
 import type { UnitSystem } from '../ui/units.ts';
+import { decodeDesignFromQuery } from '../ui/urlState.ts';
 
 export interface AircraftStoreState {
   config: AircraftConfig;
@@ -53,11 +54,20 @@ function clampFlightField<K extends keyof FlightState>(
   return value;
 }
 
+const initialDesign =
+  typeof window !== 'undefined'
+    ? decodeDesignFromQuery(window.location.search)
+    : {
+        config: { ...C172S_BASELINE_CONFIG },
+        flight: { ...C172S_BASELINE_FLIGHT },
+        unitSystem: 'si' as UnitSystem,
+      };
+
 export const useAircraftStore = create<AircraftStoreState>((set) => ({
-  config: { ...C172S_BASELINE_CONFIG },
-  flight: { ...C172S_BASELINE_FLIGHT },
-  output: analyze(C172S_BASELINE_CONFIG, C172S_BASELINE_FLIGHT),
-  unitSystem: 'si',
+  config: initialDesign.config,
+  flight: initialDesign.flight,
+  output: analyze(initialDesign.config, initialDesign.flight),
+  unitSystem: initialDesign.unitSystem,
   showCgNp: true,
   showLiftRibbon: true,
 

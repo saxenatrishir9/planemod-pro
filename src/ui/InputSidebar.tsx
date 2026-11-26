@@ -104,59 +104,12 @@ export function InputSidebar() {
   const [activeTab, setActiveTab] = useState<TabId>('wing');
   const config = useAircraftStore((s) => s.config);
   const flight = useAircraftStore((s) => s.flight);
-  const unitSystem = useAircraftStore((s) => s.unitSystem);
   const setConfigField = useAircraftStore((s) => s.setConfigField);
   const setFlightField = useAircraftStore((s) => s.setFlightField);
-  const setUnitSystem = useAircraftStore((s) => s.setUnitSystem);
   const resetToBaseline = useAircraftStore((s) => s.resetToBaseline);
 
   return (
     <aside className="flex h-full w-[320px] shrink-0 flex-col border-r border-slate-800 bg-slate-950/95">
-      {/* Header + SI / Imperial Toggle */}
-      <div className="border-b border-slate-800 px-4 py-3.5">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold tracking-tight text-white">
-                OpenVSP-Lite
-              </h1>
-              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/30">
-                C172S
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Aerodynamic Design Cockpit
-            </p>
-          </div>
-
-          {/* SI / Imperial Switch */}
-          <div className="flex rounded-md border border-slate-700 bg-slate-900 p-0.5 text-[11px] font-medium">
-            <button
-              type="button"
-              onClick={() => setUnitSystem('si')}
-              className={`cursor-pointer rounded px-2 py-1 transition ${
-                unitSystem === 'si'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              SI
-            </button>
-            <button
-              type="button"
-              onClick={() => setUnitSystem('imperial')}
-              className={`cursor-pointer rounded px-2 py-1 transition ${
-                unitSystem === 'imperial'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              IMP
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* 4 Input Tabs */}
       <div className="grid grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/50 p-1.5">
         {TABS.map((t) => (
