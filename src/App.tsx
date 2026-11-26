@@ -56,7 +56,7 @@ export function App() {
         {/* Left: Brand Title */}
         <div className="flex items-center gap-2.5">
           <h1 className="text-sm font-semibold tracking-tight text-white">
-            OpenVSP-Lite
+            PlaneMod Pro
           </h1>
           <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/30">
             C172S
