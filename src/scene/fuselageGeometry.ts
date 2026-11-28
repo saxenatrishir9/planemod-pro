@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { wingDerived } from '../physics/empirical.ts';
 import type { AircraftConfig } from '../physics/types.ts';
-import { parseNaca4Code } from './naca.ts';
+import { evalNaca4AtXi, parseNaca4Code } from './naca.ts';
 import { getTailBoundsX } from './wingGeometry.ts';
 
 export const X_COWL_FRONT = 0.34;
@@ -756,26 +756,27 @@ export function buildStrutGeometry(
   return geom;
 }
 
-function nacaLowerSurfaceLocalZ(c: AircraftConfig, xi: number, chord: number): number {
+/**
+ * Evaluate exact 3D NACA wing surface coordinates at normalized half-span eta in [0, 1]
+ * and chordwise fraction xi in [0, 1].
+ */
+export function evalWingSurfacePoint(
+  c: AircraftConfig,
+  eta: number,
+  xi: number,
+  surface: 'lower' | 'camber',
+  signY: -1 | 1 = 1,
+): [number, number, number] {
+  const wd = wingDerived(c);
   const { m, p, t } = parseNaca4Code(c.naca_code, c.thickness_ratio);
-  const yt =
-    5.0 *
-    t *
-    (0.2969 * Math.sqrt(xi) -
-      0.126 * xi -
-      0.3516 * xi * xi +
-      0.2843 * xi * xi * xi -
-      0.1036 * xi * xi * xi * xi);
-  let zc = 0.0;
-  if (m > 0.0 && p > 0.0 && p < 1.0) {
-    if (xi < p) {
-      zc = (m / (p * p)) * (2.0 * p * xi - xi * xi);
-    } else {
-      const omP = 1.0 - p;
-      zc = (m / (omP * omP)) * (1.0 - 2.0 * p + 2.0 * p * xi - xi * xi);
-    }
-  }
-  return (zc - yt) * chord;
+  const pt = evalNaca4AtXi(xi, m, p, t);
+  const y = signY * c.span_m * 0.5 * eta;
+  const xLeAtEta = c.x_le_root_m + eta * (wd.x_le_tip - c.x_le_root_m);
+  const cAtEta = wd.c_r + eta * (wd.c_t - wd.c_r);
+  const x = xLeAtEta + xi * cAtEta;
+  const localZ = (surface === 'lower' ? pt.lower.z : pt.zCamber) * cAtEta;
+  const z = eta * wd.z_tip + localZ;
+  return [x, y, z];
 }
 
 /**
@@ -786,17 +787,9 @@ export function getWingStrutEndpoints(c: AircraftConfig): {
   left: [[number, number, number], [number, number, number]];
   right: [[number, number, number], [number, number, number]];
 } {
-  const wd = wingDerived(c);
   const anchors = getFuselageAnchors(c);
-
-  const eta = 0.45;
-  const yWing = c.span_m * 0.5 * eta;
-  const xLeAtEta = c.x_le_root_m + eta * (wd.x_le_tip - c.x_le_root_m);
-  const cAtEta = wd.c_r + eta * (wd.c_t - wd.c_r);
-  const xiStrut = 0.34;
-  const xWing = xLeAtEta + xiStrut * cAtEta;
-  const zLowerLocal = nacaLowerSurfaceLocalZ(c, xiStrut, cAtEta);
-  const zWing = eta * wd.z_tip + zLowerLocal + 0.015;
+  const [xWing, yWing, zLower] = evalWingSurfacePoint(c, 0.45, 0.34, 'lower', 1);
+  const zWing = zLower + 0.015;
 
   return {
     right: [anchors.strutLowerRightPos, [xWing, yWing, zWing]],

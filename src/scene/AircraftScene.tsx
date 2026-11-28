@@ -8,7 +8,6 @@ import {
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { wingDerived } from '../physics/empirical.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { useIsTouchDevice } from '../ui/useDeviceFlags.ts';
 import {
@@ -16,6 +15,7 @@ import {
   buildPropBladeGeometry,
   buildSpinnerGeometry,
   buildStrutGeometry,
+  evalWingSurfacePoint,
   getFuselageAnchors,
   getWingStrutEndpoints,
   MAIN_WHEEL_RADIUS,
@@ -508,7 +508,6 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     [fuselageMaterials],
   );
 
-  const wd = wingDerived(config);
   const anchors = useMemo(
     () => getFuselageAnchors(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -529,17 +528,25 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   );
   const zCenterline = -0.6;
 
-  // Wingtip navigation light positions & underwing pitot probe coordinates
-  const halfSpan = config.span_m * 0.5;
-  const xNavTip = wd.x_le_tip + 0.14 * wd.c_t;
-  const zNavTip = wd.z_tip + 0.01;
-  const pitotEta = 0.38;
-  const pitotX =
-    config.x_le_root_m +
-    pitotEta * (wd.x_le_tip - config.x_le_root_m) +
-    0.22 * (wd.c_r + pitotEta * (wd.c_t - wd.c_r));
-  const pitotY = -halfSpan * pitotEta;
-  const pitotZ = pitotEta * wd.z_tip - 0.06;
+  // Wingtip navigation light lenses & underwing pitot probe anchored to exact NACA wing surface
+  const [xNavTip, yNavTipStarboard, zNavTip] = evalWingSurfacePoint(
+    config,
+    1.0,
+    0.14,
+    'camber',
+    1,
+  );
+  const [pitotX, pitotY, pitotZ] = evalWingSurfacePoint(
+    config,
+    0.38,
+    0.22,
+    'lower',
+    -1,
+  );
+  const intakeDiaScale = Math.min(
+    2.0,
+    Math.max(0.5, config.fuselage_diameter_m / 1.15),
+  );
 
   return (
     <group position={[-3.3, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -601,14 +608,19 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
 
       {/* Recessed cowling intake bezels locked to front cowling flanks */}
       {[anchors.intakeLeftPos, anchors.intakeRightPos].map((pos, idx) => (
-        <mesh key={idx} position={pos} rotation={[0, 0, Math.PI / 2]} scale={[1.0, 0.85, 1.15]}>
+        <mesh
+          key={idx}
+          position={pos}
+          rotation={[0, 0, Math.PI / 2]}
+          scale={[1.0, 0.85 * intakeDiaScale, 1.15 * intakeDiaScale]}
+        >
           <cylinderGeometry args={[0.055, 0.055, 0.06, 16]} />
           <meshStandardMaterial color="#0f172a" metalness={0.35} roughness={0.6} />
         </mesh>
       ))}
 
       {/* Wingtip Navigation Light Lenses (Port Red / Starboard Green) */}
-      <mesh position={[xNavTip, -halfSpan, zNavTip]}>
+      <mesh position={[xNavTip, -yNavTipStarboard, zNavTip]}>
         <sphereGeometry args={[0.028, 10, 10]} />
         <meshStandardMaterial
           color="#ef4444"
@@ -616,7 +628,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
           emissiveIntensity={1.5}
         />
       </mesh>
-      <mesh position={[xNavTip, halfSpan, zNavTip]}>
+      <mesh position={[xNavTip, yNavTipStarboard, zNavTip]}>
         <sphereGeometry args={[0.028, 10, 10]} />
         <meshStandardMaterial
           color="#22c55e"
@@ -625,13 +637,13 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         />
       </mesh>
 
-      {/* Thin metallic Pitot Tube under port wing */}
+      {/* Underwing Pitot Tube under port wing (vertical Z mast recessed into wing skin + forward X probe) */}
       <group position={[pitotX, pitotY, pitotZ]}>
-        <mesh position={[0, 0, -0.025]}>
-          <cylinderGeometry args={[0.006, 0.008, 0.055, 8]} />
+        <mesh position={[0, 0, -0.025]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.006, 0.008, 0.064, 8]} />
           <meshStandardMaterial color="#94a3b8" metalness={0.85} roughness={0.25} />
         </mesh>
-        <mesh position={[-0.07, 0, -0.05]} rotation={[0, 0, Math.PI / 2]}>
+        <mesh position={[-0.07, 0, -0.055]} rotation={[0, 0, Math.PI / 2]}>
           <cylinderGeometry args={[0.006, 0.007, 0.15, 8]} />
           <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
         </mesh>

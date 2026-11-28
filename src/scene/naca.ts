@@ -36,7 +36,7 @@ export function parseNaca4Code(
   return { m, p, t };
 }
 
-function evalNaca4AtXi(
+export function evalNaca4AtXi(
   xi: number,
   m: number,
   p: number,
