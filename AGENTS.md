@@ -1,7 +1,7 @@
-# OpenVSP-Lite — Engineering & Architecture Constitution
+# PlaneMod Pro — Engineering & Architecture Constitution
 
 ## 1. Mission & Core Architecture
-OpenVSP-Lite is a 100% browser-based, interactive 3D conceptual aircraft design and aerodynamics sandbox (V1 baseline: **Cessna 172S Skyhawk**).
+PlaneMod Pro is a 100% browser-based, interactive 3D conceptual aircraft design and aerodynamics sandbox (V1 baseline: **Cessna 172S Skyhawk**).
 - **Zero Backend / $0 Hosting:** All physics, VLM linear algebra, and 3D procedural geometry execute strictly client-side in TypeScript/React. Deploy target is static hosting (Vercel). Do NOT introduce Python servers, FastAPI, Docker, databases, or user authentication.
 - **Tech Stack:** Vite + React + TypeScript + Vitest (Slice 1). React Three Fiber (`@react-three/fiber`, `@react-three/drei`), Three.js, Tailwind CSS, Zustand, and Plotly.js (Slices 2–4).
 - **Offline Truth:** `benchmark/` holds our offline Python + AeroSandbox reference generator and `benchmark/benchmark_cases.json`.

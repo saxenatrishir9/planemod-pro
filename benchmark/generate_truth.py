@@ -236,8 +236,12 @@ def evaluate_case(case_id: str, overrides: dict) -> dict:
     drag_n = q_dyn * c["area_m2"] * cd_tot
     weight_n = wt["m_tot_kg"] * G0
 
-    p_shaft = c["max_power_sl_w"] * max(0.0, (atm["rho"] / RHO0 - 0.12) / 0.88)
-    p_avail = c["prop_efficiency"] * p_shaft
+    p_shaft_base = c["max_power_sl_w"] * max(0.0, (atm["rho"] / RHO0 - 0.12) / 0.88)
+    r_v = min(1.0, max(0.25, c["airspeed_ms"] / 63.0))
+    k_rpm = 0.78 + 0.22 * r_v
+    k_eta = r_v ** 0.57
+    p_shaft = p_shaft_base * k_rpm
+    p_avail = c["prop_efficiency"] * k_eta * p_shaft
     p_req = drag_n * c["airspeed_ms"]
     roc_ms = (p_avail - p_req) / weight_n
 

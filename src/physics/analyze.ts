@@ -8,7 +8,7 @@ import {
   coupledWeight,
   isaAtmosphere,
   parasiteDragCd0,
-  shaftPowerAvailable,
+  propPowerAvailable,
   stallSpeed,
   wingDerived,
 } from './empirical.ts';
@@ -157,9 +157,6 @@ export function sweepPowerCurve(
       ? refVlm.cdi / (refVlm.cl * refVlm.cl)
       : 1.0 / (Math.PI * wing.ar * 0.8);
 
-  const p_shaft_w = shaftPowerAvailable(config.max_power_sl_w, atmosphere.rho);
-  const p_avail_w = config.prop_efficiency * p_shaft_w;
-
   const vStart = vMinMs ?? Math.max(15.0, vStall * 0.85);
   const vEnd = Math.max(vStart + 5.0, vMaxMs);
   const count = Math.max(2, steps);
@@ -178,6 +175,12 @@ export function sweepPowerCurve(
     const cd_total = cd0 + cdi;
     const drag_n = q * config.area_m2 * cd_total;
     const p_req_w = drag_n * airspeed_ms;
+    const { p_avail_w } = propPowerAvailable(
+      config.max_power_sl_w,
+      config.prop_efficiency,
+      atmosphere.rho,
+      airspeed_ms,
+    );
     const roc_ms = (p_avail_w - p_req_w) / weights.weight_n;
 
     points.push({

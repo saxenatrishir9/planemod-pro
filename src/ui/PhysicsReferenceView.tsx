@@ -8,7 +8,7 @@ import type {
 } from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { MathFormula } from './MathFormula.tsx';
-import { formatQuantity } from './units.ts';
+import { formatQuantity, toDisplay, unitLabel } from './units.ts';
 
 interface BenchmarkCase {
   id: string;
@@ -207,21 +207,39 @@ export function PhysicsReferenceView() {
             <EquationCard
               index={1}
               title="ISA Standard Atmosphere"
-              subtitle="Troposphere lapse clamped at 11 km tropopause + Sutherland dynamic viscosity"
+              subtitle="Troposphere lapse & stratosphere isothermal pressure + Sutherland viscosity"
               equations={[
-                String.raw`T = \begin{cases} T_0 - L\,h & h \le 11{,}000\text{ m} \\ 216.65\text{ K} & h > 11{,}000\text{ m} \end{cases}, \quad P = P_0 \left(\frac{T}{T_0}\right)^{\frac{g_0}{R\,L}}`,
+                String.raw`T = \begin{cases} T_0 - L\,h & h \le 11{,}000\text{ m} \\ 216.65\text{ K} & h > 11{,}000\text{ m} \end{cases}, \quad P = \begin{cases} P_0 \left(\frac{T}{T_0}\right)^{\frac{g_0}{R\,L}} & h \le 11{,}000\text{ m} \\ P_{11}\exp\!\left(-\frac{g_0(h-11{,}000)}{R\,T}\right) & h > 11{,}000\text{ m} \end{cases}`,
                 String.raw`\rho = \frac{P}{R\,T}, \quad \mu = 1.716\times 10^{-5}\left(\frac{T}{273.15}\right)^{1.5}\frac{273.15 + 110.4}{T + 110.4}`,
               ]}
               glossary={[
                 { sym: 'T_0, P_0', desc: 'Sea-level ISA', unit: '288.15 K, 101325 Pa' },
                 { sym: 'L', desc: 'Lapse rate', unit: '0.0065 K/m' },
-                { sym: '\\rho', desc: 'Air density', unit: 'kg/m³' },
+                { sym: '\\rho', desc: 'Air density', unit: 'kg/m³ (slug/ft³)' },
                 { sym: '\\mu', desc: 'Dynamic viscosity', unit: 'Pa·s' },
               ]}
               liveValues={[
-                { label: 'T', value: `${output.atmosphere.T_K.toFixed(2)} K` },
-                { label: 'P', value: `${(output.atmosphere.P_Pa / 1000).toFixed(2)} kPa` },
-                { label: 'ρ', value: `${output.atmosphere.rho.toFixed(4)} kg/m³` },
+                {
+                  label: 'T',
+                  value:
+                    unitSystem === 'si'
+                      ? `${output.atmosphere.T_K.toFixed(2)} K`
+                      : `${((output.atmosphere.T_K - 273.15) * 1.8 + 32).toFixed(1)} °F`,
+                },
+                {
+                  label: 'P',
+                  value:
+                    unitSystem === 'si'
+                      ? `${(output.atmosphere.P_Pa / 1000).toFixed(2)} kPa`
+                      : `${(output.atmosphere.P_Pa * 0.00014503773773).toFixed(2)} psi`,
+                },
+                {
+                  label: 'ρ',
+                  value:
+                    unitSystem === 'si'
+                      ? `${output.atmosphere.rho.toFixed(4)} kg/m³`
+                      : `${(output.atmosphere.rho * 0.00194032033).toFixed(5)} slug/ft³`,
+                },
                 { label: 'Mach', value: output.mach.toFixed(3) },
               ]}
             />
@@ -236,14 +254,17 @@ export function PhysicsReferenceView() {
                 String.raw`y_{\text{mac}} = \frac{b}{6}\frac{1+2\lambda}{1+\lambda}, \quad x_{AC,w} = x_{LE,r} + y_{\text{mac}}\tan\Lambda_{LE} + 0.25\,\bar{c}`,
               ]}
               glossary={[
-                { sym: 'b, S', desc: 'Span & ref area', unit: 'm, m²' },
+                { sym: 'b, S', desc: 'Span & ref area', unit: 'm, m² (ft, ft²)' },
                 { sym: '\\lambda', desc: 'Taper ratio', unit: '–' },
-                { sym: '\\bar{c}', desc: 'Mean aero chord', unit: 'm' },
-                { sym: 'x_{AC,w}', desc: 'Wing aero center', unit: 'm' },
+                { sym: '\\bar{c}', desc: 'Mean aero chord', unit: 'm (ft)' },
+                { sym: 'x_{AC,w}', desc: 'Wing aero center', unit: 'm (ft)' },
               ]}
               liveValues={[
                 { label: 'AR', value: output.wing.ar.toFixed(2) },
-                { label: 'c_r / c_t', value: `${output.wing.c_r.toFixed(2)} / ${output.wing.c_t.toFixed(2)} m` },
+                {
+                  label: 'c_r / c_t',
+                  value: `${toDisplay(output.wing.c_r, 'length', unitSystem).toFixed(2)} / ${toDisplay(output.wing.c_t, 'length', unitSystem).toFixed(2)} ${unitLabel('length', unitSystem)}`,
+                },
                 { label: 'MAC', value: formatQuantity(output.wing.mac, 'length', unitSystem, 2) },
                 { label: 'x_AC,w', value: formatQuantity(output.wing.x_ac_w, 'length', unitSystem, 2) },
               ]}
@@ -289,9 +310,20 @@ export function PhysicsReferenceView() {
               ]}
               liveValues={[
                 { label: 'CD0', value: output.cd0.toFixed(5) },
-                { label: 'Gear', value: config.retractable_gear ? 'Retracted (0)' : 'Fixed (0.162 m²)' },
+                {
+                  label: 'Gear',
+                  value: config.retractable_gear
+                    ? 'Retracted (0)'
+                    : `Fixed (${formatQuantity(0.162, 'area', unitSystem, 2)})`,
+                },
                 { label: 'CD_total', value: output.cd_total.toFixed(5) },
-                { label: 'Drag', value: `${output.drag_n.toFixed(1)} N` },
+                {
+                  label: 'Drag',
+                  value:
+                    unitSystem === 'si'
+                      ? `${output.drag_n.toFixed(1)} N`
+                      : `${(output.drag_n * 0.2248089431).toFixed(1)} lbf`,
+                },
               ]}
             />
 
@@ -345,15 +377,15 @@ export function PhysicsReferenceView() {
             <EquationCard
               index={7}
               title="Piston Power Lapse, Stall & Rate of Climb"
-              subtitle="Gagg-Farrar altitude power lapse, 3D clean stall speed (EAS vs TAS), and excess power"
+              subtitle="Gagg-Farrar altitude lapse, fixed-pitch prop climb RPM/advance-ratio derate, V_S1, and RoC"
               equations={[
-                String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right), \quad \text{RoC} = \frac{\eta_p P_{\text{shaft}} - D\,V}{W}`,
-                String.raw`V_{S1,\text{TAS}} = \sqrt{\frac{2W}{\rho\,S\,(0.90\,c_{l,\max}\cos\Lambda_{c/4})}}, \quad V_{S1,\text{EAS}} = V_{S1,\text{TAS}}\sqrt{\frac{\rho}{\rho_0}}`,
+                String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right)(0.78 + 0.22\,r_V), \quad P_{\text{avail}} = \eta_p\,r_V^{0.57}\,P_{\text{shaft}}`,
+                String.raw`r_V = \text{clamp}\!\left(\frac{V}{63.0},\,0.25,\,1.0\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}, \quad V_{S1,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,(0.90\,c_{l,\max}\cos\Lambda_{c/4})}}`,
               ]}
               glossary={[
-                { sym: '\\eta_p', desc: 'Prop efficiency', unit: '–' },
+                { sym: '\\eta_p', desc: 'Cruise prop eff.', unit: '–' },
+                { sym: 'r_V', desc: 'Climb speed ratio', unit: '0.25–1.00' },
                 { sym: 'V_{S1,\\text{EAS}}', desc: 'Sea-level eq. stall', unit: 'm/s (kt)' },
-                { sym: 'V_{S1,\\text{TAS}}', desc: 'Altitude true stall', unit: 'm/s (kt)' },
                 { sym: '\\text{RoC}', desc: 'Rate of climb', unit: 'm/s (fpm)' },
               ]}
               liveValues={[
@@ -370,18 +402,18 @@ export function PhysicsReferenceView() {
               title="Breguet Propeller Range & Endurance"
               subtitle="Strict-SI mass-based BSFC formulation accounting for reserve fuel mass"
               equations={[
-                String.raw`R = \frac{\eta_p}{g_0\,\text{BSFC}}\left(\frac{C_L}{C_D}\right)\ln\!\left(\frac{m_{\text{tot}}}{m_{\text{final}}}\right), \quad m_{\text{final}} = m_{\text{tot}} - \max(0, m_{\text{fuel}} - m_{\text{res}})`,
-                String.raw`E = \frac{\eta_p}{g_0\,\text{BSFC}}\left(\frac{C_L^{3/2}}{C_D}\right)\sqrt{2\rho S}\left(\frac{1}{\sqrt{m_{\text{final}}g_0}} - \frac{1}{\sqrt{m_{\text{tot}}g_0}}\right)`,
+                String.raw`R\,[\text{km}] = \frac{\eta_p}{1000\,g_0\,\text{BSFC}}\left(\frac{C_L}{C_D}\right)\ln\!\left(\frac{m_{\text{tot}}}{m_{\text{final}}}\right), \quad m_{\text{final}} = m_{\text{tot}} - \max(0, m_{\text{fuel}} - m_{\text{res}})`,
+                String.raw`E\,[\text{hr}] = \frac{\eta_p}{3600\,g_0\,\text{BSFC}}\left(\frac{C_L^{3/2}}{C_D}\right)\sqrt{2\rho S}\left(\frac{1}{\sqrt{m_{\text{final}}g_0}} - \frac{1}{\sqrt{m_{\text{tot}}g_0}}\right)`,
               ]}
               glossary={[
                 { sym: '\\text{BSFC}', desc: 'Mass fuel flow/W', unit: 'kg/(W·s)' },
-                { sym: 'm_{\\text{res}}', desc: 'Reserve fuel', unit: '22.0 kg' },
+                { sym: 'm_{\\text{res}}', desc: 'Reserve fuel', unit: formatQuantity(config.reserve_fuel_kg, 'mass', unitSystem, 1) },
                 { sym: 'R', desc: 'Cruise range', unit: 'km (NM)' },
                 { sym: 'E', desc: 'Endurance', unit: 'hr' },
               ]}
               liveValues={[
                 { label: 'Usable Fuel', value: formatQuantity(Math.max(0, config.fuel_mass_kg - config.reserve_fuel_kg), 'mass', unitSystem, 0) },
-                { label: 'L/D', value: output.ld_ratio.toFixed(2) },
+                { label: 'Reserve', value: formatQuantity(config.reserve_fuel_kg, 'mass', unitSystem, 0) },
                 { label: 'Range', value: formatQuantity(output.range_km, 'range', unitSystem, 0) },
                 { label: 'Endurance', value: `${output.endurance_hr.toFixed(2)} hr` },
               ]}

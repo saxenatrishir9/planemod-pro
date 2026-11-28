@@ -25,6 +25,7 @@ export const RHO0 = 1.225;
 export const LAPSE = 0.0065;
 export const H_TROPOPAUSE = 11000.0;
 export const T_TROPOPAUSE = 216.65;
+export const V_CRUISE_REF_MS = 63.0;
 
 const DEG_TO_RAD = Math.PI / 180.0;
 
@@ -253,6 +254,26 @@ export function shaftPowerAvailable(
 }
 
 /**
+ * Fixed-pitch propeller speed-ratio derating for climb/low-speed operation.
+ * Preserves rated shaft power and cruise prop efficiency at V >= V_CRUISE_REF_MS (63 m/s),
+ * while modeling fixed-pitch RPM drop and advance-ratio efficiency loss at V < V_cruise.
+ */
+export function propPowerAvailable(
+  max_power_sl_w: number,
+  prop_efficiency: number,
+  rho: number,
+  airspeed_ms: number,
+): { p_shaft_w: number; p_avail_w: number } {
+  const p_shaft_base = shaftPowerAvailable(max_power_sl_w, rho);
+  const r_v = Math.min(1.0, Math.max(0.25, airspeed_ms / V_CRUISE_REF_MS));
+  const k_rpm = 0.78 + 0.22 * r_v;
+  const k_eta = Math.pow(r_v, 0.57);
+  const p_shaft_w = p_shaft_base * k_rpm;
+  const p_avail_w = prop_efficiency * k_eta * p_shaft_w;
+  return { p_shaft_w, p_avail_w };
+}
+
+/**
  * Clean stall speed V_S1 [m/s] using 3D wing CL_max estimate.
  */
 export function stallSpeed(
@@ -289,8 +310,12 @@ export function computePerformance(
   cd_total: number,
   drag_n: number,
 ): PerformanceMetrics {
-  const p_shaft_w = shaftPowerAvailable(c.max_power_sl_w, atm.rho);
-  const p_avail_w = c.prop_efficiency * p_shaft_w;
+  const { p_shaft_w, p_avail_w } = propPowerAvailable(
+    c.max_power_sl_w,
+    c.prop_efficiency,
+    atm.rho,
+    flight.airspeed_ms,
+  );
   const p_req_w = drag_n * flight.airspeed_ms;
   const roc_ms = (p_avail_w - p_req_w) / weights.weight_n;
   const v_stall_ms = stallSpeed(

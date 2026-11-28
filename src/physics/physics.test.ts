@@ -54,7 +54,7 @@ function relErr(actual: number, expected: number): number {
   return Math.abs(actual - expected) / Math.max(Math.abs(expected), 1e-12);
 }
 
-describe('OpenVSP-Lite Physics Engine vs AeroSandbox Benchmark', () => {
+describe('PlaneMod Pro Physics Engine vs AeroSandbox Benchmark', () => {
   const cases = (benchmarkData as { cases: BenchmarkCase[] }).cases;
 
   it('contains all 6 locked benchmark scenarios', () => {
