@@ -1,5 +1,8 @@
 # PlaneMod Pro
 
+![PlaneMod Pro 3D Cockpit](docs/cockpit.png)
+![PlaneMod Pro Physics & Formulas](docs/physics.png)
+
 **Interactive 3D Aerodynamics & Vortex Lattice Method (VLM) Studio**
 
 **Live Demo:** [https://planemodpro.vercel.app](https://planemodpro.vercel.app)
