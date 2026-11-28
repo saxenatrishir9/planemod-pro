@@ -3,24 +3,34 @@ import Plotly, {
   type PlotlyLayout,
   type PlotlyTrace,
 } from 'plotly.js-basic-dist-min';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 interface PlotlyChartProps {
   data: PlotlyTrace[];
   layout: PlotlyLayout;
   className?: string;
+  staticPlot?: boolean;
 }
 
 const PlotlyLib =
   (Plotly as unknown as { default?: typeof Plotly }).default ?? Plotly;
 
-const DEFAULT_CONFIG: PlotlyConfig = {
-  responsive: true,
-  displayModeBar: false,
-};
-
-export function PlotlyChart({ data, layout, className }: PlotlyChartProps) {
+export function PlotlyChart({
+  data,
+  layout,
+  className,
+  staticPlot = false,
+}: PlotlyChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const plotlyConfig = useMemo<PlotlyConfig>(
+    () => ({
+      responsive: true,
+      displayModeBar: false,
+      staticPlot,
+    }),
+    [staticPlot],
+  );
 
   useEffect(() => {
     const el = containerRef.current;
@@ -39,8 +49,8 @@ export function PlotlyChart({ data, layout, className }: PlotlyChartProps) {
       ...layout,
     };
 
-    void PlotlyLib.react(el, data, mergedLayout, DEFAULT_CONFIG);
-  }, [data, layout]);
+    void PlotlyLib.react(el, data, mergedLayout, plotlyConfig);
+  }, [data, layout, plotlyConfig]);
 
   useEffect(() => {
     const el = containerRef.current;

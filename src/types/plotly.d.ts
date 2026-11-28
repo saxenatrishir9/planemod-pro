@@ -37,6 +37,7 @@ declare module 'plotly.js-basic-dist-min' {
   export interface PlotlyConfig {
     responsive?: boolean;
     displayModeBar?: boolean;
+    staticPlot?: boolean;
   }
 
   const Plotly: {

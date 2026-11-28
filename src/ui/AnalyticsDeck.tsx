@@ -1,8 +1,19 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { sweepDragPolar, sweepPowerCurve } from '../physics/analyze.ts';
+import type {
+  AircraftConfig,
+  FlightState,
+  SolverOutput,
+} from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { PlotlyChart } from './PlotlyChart.tsx';
-import { formatQuantity, toDisplay, unitLabel } from './units.ts';
+import {
+  formatQuantity,
+  toDisplay,
+  unitLabel,
+  type UnitSystem,
+} from './units.ts';
+import { useIsNarrowViewport, useIsTouchDevice } from './useDeviceFlags.ts';
 
 interface KpiCardProps {
   label: string;
@@ -30,36 +41,29 @@ function KpiCard({
   );
 }
 
-export type MobileCockpitTab = 'controls' | 'charts';
-
-interface AnalyticsDeckProps {
-  mobileTab: MobileCockpitTab;
-  onMobileTabChange: (tab: MobileCockpitTab) => void;
+interface AnalyticsChartsProps {
+  config: AircraftConfig;
+  flight: FlightState;
+  output: SolverOutput;
+  unitSystem: UnitSystem;
+  isTouchDevice: boolean;
 }
 
-export function AnalyticsDeck({
-  mobileTab,
-  onMobileTabChange,
-}: AnalyticsDeckProps) {
-  const [collapsed, setCollapsed] = useState(false);
-
-  const config = useAircraftStore((s) => s.config);
-  const flight = useAircraftStore((s) => s.flight);
-  const output = useAircraftStore((s) => s.output);
-  const unitSystem = useAircraftStore((s) => s.unitSystem);
-
-  // Defer sweep chart computations so 3D slider dragging stays at 60 FPS
-  const deferredConfig = useDeferredValue(config);
-  const deferredFlight = useDeferredValue(flight);
-
+const AnalyticsCharts = memo(function AnalyticsCharts({
+  config,
+  flight,
+  output,
+  unitSystem,
+  isTouchDevice,
+}: AnalyticsChartsProps) {
   const polarPoints = useMemo(
-    () => sweepDragPolar(deferredConfig, deferredFlight, -4, 16, 21),
-    [deferredConfig, deferredFlight],
+    () => sweepDragPolar(config, flight, -4, 16, 21),
+    [config, flight],
   );
 
   const powerPoints = useMemo(
-    () => sweepPowerCurve(deferredConfig, deferredFlight, undefined, 95, 25),
-    [deferredConfig, deferredFlight],
+    () => sweepPowerCurve(config, flight, undefined, 95, 25),
+    [config, flight],
   );
 
   // 1. Drag Polar traces & layout
@@ -185,13 +189,58 @@ export function AnalyticsDeck({
 
   const spanLayout = useMemo(
     () => ({
-      title: { text: `Spanwise Lift c_l(y)`, font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
+      title: { text: 'Spanwise Lift c_l(y)', font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
       showlegend: false,
       xaxis: { title: { text: `Span y (${spanUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
       yaxis: { title: { text: 'Section c_l', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
     }),
     [spanUnit],
   );
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-slate-800/80 px-3 py-3 lg:grid lg:h-[215px] lg:grid-cols-3 lg:gap-2 lg:px-3 lg:py-2">
+      <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+        <PlotlyChart data={polarData} layout={polarLayout} staticPlot={isTouchDevice} />
+      </div>
+      <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+        <PlotlyChart data={powerData} layout={powerLayout} staticPlot={isTouchDevice} />
+      </div>
+      <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+        <PlotlyChart data={spanData} layout={spanLayout} staticPlot={isTouchDevice} />
+      </div>
+    </div>
+  );
+});
+
+export type MobileCockpitTab = 'controls' | 'charts';
+
+interface AnalyticsDeckProps {
+  mobileTab: MobileCockpitTab;
+  onMobileTabChange: (tab: MobileCockpitTab) => void;
+}
+
+export function AnalyticsDeck({
+  mobileTab,
+  onMobileTabChange,
+}: AnalyticsDeckProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const isNarrowViewport = useIsNarrowViewport();
+  const isTouchDevice = useIsTouchDevice();
+
+  const config = useAircraftStore((s) => s.config);
+  const flight = useAircraftStore((s) => s.flight);
+  const output = useAircraftStore((s) => s.output);
+  const unitSystem = useAircraftStore((s) => s.unitSystem);
+
+  // Defer sweep chart & Plotly updates so 3D slider dragging stays responsive
+  const deferredConfig = useDeferredValue(config);
+  const deferredFlight = useDeferredValue(flight);
+  const deferredOutput = useDeferredValue(output);
+  const deferredUnitSystem = useDeferredValue(unitSystem);
+
+  const shouldMountCharts = isNarrowViewport
+    ? mobileTab === 'charts'
+    : !collapsed;
 
   const vStallEas =
     output.v_stall_ms * Math.sqrt(output.atmosphere.rho / 1.225);
@@ -281,26 +330,16 @@ export function AnalyticsDeck({
         </button>
       </div>
 
-      {/* 3 Live Plotly Charts */}
-      <div
-        className={`${
-          mobileTab === 'charts' ? 'flex flex-col gap-3 px-3 py-3' : 'hidden'
-        } ${
-          collapsed
-            ? 'lg:hidden'
-            : 'lg:grid lg:h-[215px] lg:grid-cols-3 lg:gap-2 lg:px-3 lg:py-2'
-        } border-t border-slate-800/80`}
-      >
-        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
-          <PlotlyChart data={polarData} layout={polarLayout} />
-        </div>
-        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
-          <PlotlyChart data={powerData} layout={powerLayout} />
-        </div>
-        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
-          <PlotlyChart data={spanData} layout={spanLayout} />
-        </div>
-      </div>
+      {/* 3 Live Plotly Charts (unmounted on narrow viewports when Controls tab is active) */}
+      {shouldMountCharts && (
+        <AnalyticsCharts
+          config={deferredConfig}
+          flight={deferredFlight}
+          output={deferredOutput}
+          unitSystem={deferredUnitSystem}
+          isTouchDevice={isTouchDevice}
+        />
+      )}
     </section>
   );
 }

@@ -5,11 +5,12 @@ import {
   Line,
   OrbitControls,
 } from '@react-three/drei';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { wingDerived } from '../physics/empirical.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
+import { useIsTouchDevice } from '../ui/useDeviceFlags.ts';
 import {
   buildFuselageGeometry,
   buildPropBladeGeometry,
@@ -31,7 +32,13 @@ import {
   buildVTailBundle,
 } from './wingGeometry.ts';
 
-function PropellerAssembly({ anchors }: { anchors: FuselageAnchors }) {
+function PropellerAssembly({
+  anchors,
+  spinEnabled,
+}: {
+  anchors: FuselageAnchors;
+  spinEnabled: boolean;
+}) {
   const rotorRef = useRef<THREE.Group>(null);
   const { spinnerPos, spinnerRadius, spinnerLength, propHubX } = anchors;
 
@@ -65,7 +72,7 @@ function PropellerAssembly({ anchors }: { anchors: FuselageAnchors }) {
   );
 
   useFrame((_, delta) => {
-    if (rotorRef.current) {
+    if (spinEnabled && rotorRef.current) {
       rotorRef.current.rotation.x += delta * 26.0;
     }
   });
@@ -308,7 +315,7 @@ function TelemetryMarker({
   );
 }
 
-function ProceduralCessnaMesh() {
+function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   const config = useAircraftStore((s) => s.config);
   const xNp = useAircraftStore((s) => s.output.x_np_m);
   const showCgNp = useAircraftStore((s) => s.showCgNp);
@@ -639,7 +646,7 @@ function ProceduralCessnaMesh() {
       </mesh>
 
       {/* Sculpted Propeller & Chrome Spinner */}
-      <PropellerAssembly anchors={anchors} />
+      <PropellerAssembly anchors={anchors} spinEnabled={spinProp} />
 
       {/* Tricycle Landing Gear decoupled from Wing Root X */}
       {!config.retractable_gear && <TricycleLandingGear anchors={anchors} />}
@@ -1011,17 +1018,56 @@ function OpenBayHangar() {
   );
 }
 
+function SceneControls({ isTouchDevice }: { isTouchDevice: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const config = useAircraftStore((s) => s.config);
+  const flight = useAircraftStore((s) => s.flight);
+  const output = useAircraftStore((s) => s.output);
+  const showCgNp = useAircraftStore((s) => s.showCgNp);
+  const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
+
+  useEffect(() => {
+    if (isTouchDevice) {
+      invalidate();
+    }
+  }, [
+    isTouchDevice,
+    invalidate,
+    config,
+    flight,
+    output,
+    showCgNp,
+    showLiftRibbon,
+  ]);
+
+  return (
+    <OrbitControls
+      target={[0.2, -0.5, 0]}
+      enableDamping
+      dampingFactor={0.07}
+      minDistance={3.2}
+      maxDistance={32}
+      maxPolarAngle={Math.PI * 0.492}
+      onChange={isTouchDevice ? () => invalidate() : undefined}
+    />
+  );
+}
+
 export function AircraftScene() {
   const showCgNp = useAircraftStore((s) => s.showCgNp);
   const setShowCgNp = useAircraftStore((s) => s.setShowCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
   const setShowLiftRibbon = useAircraftStore((s) => s.setShowLiftRibbon);
+  const isTouchDevice = useIsTouchDevice();
 
   return (
     <div className="relative h-full w-full bg-[#bae6fd]">
       <Canvas
-        shadows
-        dpr={[1, 1.5]}
+        key={isTouchDevice ? 'touch' : 'desktop'}
+        shadows={!isTouchDevice}
+        dpr={isTouchDevice ? [1, 1.25] : [1, 2]}
+        gl={{ antialias: !isTouchDevice, powerPreference: 'high-performance' }}
+        frameloop={isTouchDevice ? 'demand' : 'always'}
         camera={{ position: [-7.8, 3.3, 8.8], fov: 42, near: 0.1, far: 220 }}
       >
         <fog attach="fog" args={['#dbeafe', 38, 120]} />
@@ -1032,7 +1078,7 @@ export function AircraftScene() {
           position={[-20, 14, 10]}
           intensity={2.1}
           color="#fffbeb"
-          castShadow
+          castShadow={!isTouchDevice}
           shadow-mapSize={[1024, 1024]}
           shadow-camera-left={-12}
           shadow-camera-right={12}
@@ -1078,16 +1124,9 @@ export function AircraftScene() {
         </Environment>
 
         <OpenBayHangar />
-        <ProceduralCessnaMesh />
+        <ProceduralCessnaMesh spinProp={!isTouchDevice} />
 
-        <OrbitControls
-          target={[0.2, -0.5, 0]}
-          enableDamping
-          dampingFactor={0.07}
-          minDistance={3.2}
-          maxDistance={32}
-          maxPolarAngle={Math.PI * 0.492}
-        />
+        <SceneControls isTouchDevice={isTouchDevice} />
       </Canvas>
 
       <div className="pointer-events-auto absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/85 px-1.5 py-1 text-[11px] text-slate-200 backdrop-blur-md sm:top-3 sm:right-3 sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs">
