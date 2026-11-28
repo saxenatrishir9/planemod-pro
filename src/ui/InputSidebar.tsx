@@ -100,7 +100,15 @@ function UnitSlider({
   );
 }
 
-export function InputSidebar() {
+interface InputSidebarProps {
+  className?: string;
+  hiddenOnMobile?: boolean;
+}
+
+export function InputSidebar({
+  className = '',
+  hiddenOnMobile = false,
+}: InputSidebarProps) {
   const [activeTab, setActiveTab] = useState<TabId>('wing');
   const config = useAircraftStore((s) => s.config);
   const flight = useAircraftStore((s) => s.flight);
@@ -109,7 +117,9 @@ export function InputSidebar() {
   const resetToBaseline = useAircraftStore((s) => s.resetToBaseline);
 
   return (
-    <aside className="flex h-full w-[320px] shrink-0 flex-col border-r border-slate-800 bg-slate-950/95">
+    <aside
+      className={`${hiddenOnMobile ? 'hidden lg:flex' : 'flex'} w-full shrink-0 flex-col border-t border-slate-800 bg-slate-950/95 lg:h-full lg:w-[320px] lg:border-t-0 lg:border-r ${className}`}
+    >
       {/* 4 Input Tabs */}
       <div className="grid grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/50 p-1.5">
         {TABS.map((t) => (
@@ -129,7 +139,7 @@ export function InputSidebar() {
       </div>
 
       {/* Scrollable Tab Controls */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div className="space-y-4 px-4 py-4 lg:flex-1 lg:overflow-y-auto">
         {activeTab === 'wing' && (
           <>
             <UnitSlider

@@ -39,7 +39,7 @@ export function AlertBadges() {
   }
 
   return (
-    <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+    <div className="pointer-events-none absolute top-2 left-2 z-10 flex max-w-[46%] flex-wrap items-center gap-1 sm:top-3 sm:left-3 sm:max-w-[55%] sm:gap-2">
       {alerts.map((a) => {
         const cls =
           a.tone === 'red'
@@ -57,7 +57,7 @@ export function AlertBadges() {
         return (
           <div
             key={a.id}
-            className={`flex items-center gap-2 rounded-md border px-2.5 py-1 text-[11px] font-semibold tracking-wide backdrop-blur-md ${cls}`}
+            className={`flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide backdrop-blur-md sm:gap-2 sm:px-2.5 sm:py-1 sm:text-[11px] ${cls}`}
           >
             <span className={`inline-block h-2 w-2 rounded-full ${dot}`} />
             <span>{a.label}</span>

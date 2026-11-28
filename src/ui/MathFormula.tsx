@@ -27,7 +27,7 @@ export function MathFormula({
     <span
       className={
         displayMode
-          ? `block overflow-x-auto py-1 text-slate-100 ${className}`
+          ? `block max-w-full overflow-x-auto py-1 text-slate-100 ${className}`
           : `inline-block align-middle text-slate-200 ${className}`
       }
       dangerouslySetInnerHTML={{ __html: html }}

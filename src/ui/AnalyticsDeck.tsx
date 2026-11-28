@@ -30,7 +30,17 @@ function KpiCard({
   );
 }
 
-export function AnalyticsDeck() {
+export type MobileCockpitTab = 'controls' | 'charts';
+
+interface AnalyticsDeckProps {
+  mobileTab: MobileCockpitTab;
+  onMobileTabChange: (tab: MobileCockpitTab) => void;
+}
+
+export function AnalyticsDeck({
+  mobileTab,
+  onMobileTabChange,
+}: AnalyticsDeckProps) {
   const [collapsed, setCollapsed] = useState(false);
 
   const config = useAircraftStore((s) => s.config);
@@ -195,9 +205,9 @@ export function AnalyticsDeck() {
 
   return (
     <section className="flex shrink-0 flex-col border-t border-slate-800 bg-slate-950/95">
-      {/* Top Bar: 6 KPI Cards + Collapse Toggle */}
+      {/* Top Bar: 6 KPI Cards + Desktop Collapse Toggle */}
       <div className="flex items-stretch gap-2 px-3 py-2">
-        <div className="grid flex-1 grid-cols-6 gap-2">
+        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           <KpiCard
             label="L/D Ratio"
             value={output.ld_ratio.toFixed(2)}
@@ -238,27 +248,59 @@ export function AnalyticsDeck() {
         <button
           type="button"
           onClick={() => setCollapsed(!collapsed)}
-          className="flex w-20 shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-900/75 px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+          className="hidden w-20 shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-900/75 px-2 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white lg:flex"
         >
           <span>{collapsed ? 'Show' : 'Hide'}</span>
           <span className="text-[10px] text-slate-500">Charts</span>
         </button>
       </div>
 
+      {/* Mobile 2-Tab Switcher: Controls | Charts */}
+      <div className="grid grid-cols-2 gap-1.5 border-t border-slate-800/80 px-3 py-2 lg:hidden">
+        <button
+          type="button"
+          onClick={() => onMobileTabChange('controls')}
+          className={`cursor-pointer rounded-md border py-1.5 text-xs font-semibold transition ${
+            mobileTab === 'controls'
+              ? 'border-sky-500/45 bg-sky-500/20 text-sky-300'
+              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Controls
+        </button>
+        <button
+          type="button"
+          onClick={() => onMobileTabChange('charts')}
+          className={`cursor-pointer rounded-md border py-1.5 text-xs font-semibold transition ${
+            mobileTab === 'charts'
+              ? 'border-sky-500/45 bg-sky-500/20 text-sky-300'
+              : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Charts
+        </button>
+      </div>
+
       {/* 3 Live Plotly Charts */}
-      {!collapsed && (
-        <div className="grid h-[215px] grid-cols-3 gap-2 border-t border-slate-800/80 px-3 py-2">
-          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
-            <PlotlyChart data={polarData} layout={polarLayout} />
-          </div>
-          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
-            <PlotlyChart data={powerData} layout={powerLayout} />
-          </div>
-          <div className="h-full rounded-lg border border-slate-800/90 bg-slate-900/50">
-            <PlotlyChart data={spanData} layout={spanLayout} />
-          </div>
+      <div
+        className={`${
+          mobileTab === 'charts' ? 'flex flex-col gap-3 px-3 py-3' : 'hidden'
+        } ${
+          collapsed
+            ? 'lg:hidden'
+            : 'lg:grid lg:h-[215px] lg:grid-cols-3 lg:gap-2 lg:px-3 lg:py-2'
+        } border-t border-slate-800/80`}
+      >
+        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+          <PlotlyChart data={polarData} layout={polarLayout} />
         </div>
-      )}
+        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+          <PlotlyChart data={powerData} layout={powerLayout} />
+        </div>
+        <div className="h-[260px] w-full min-w-0 rounded-lg border border-slate-800/90 bg-slate-900/50 lg:h-full">
+          <PlotlyChart data={spanData} layout={spanLayout} />
+        </div>
+      </div>
     </section>
   );
 }

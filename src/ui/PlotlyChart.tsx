@@ -59,5 +59,5 @@ export function PlotlyChart({ data, layout, className }: PlotlyChartProps) {
     };
   }, []);
 
-  return <div ref={containerRef} className={className ?? 'h-full w-full'} />;
+  return <div ref={containerRef} className={className ?? 'h-full w-full min-w-0'} />;
 }

@@ -64,7 +64,7 @@ function EquationCard({
   liveValues,
 }: EquationCardProps) {
   return (
-    <article className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-4 shadow-sm">
+    <article className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-4 shadow-sm">
       <div>
         <div className="flex items-start justify-between gap-3 border-b border-slate-800/80 pb-2.5">
           <div>
@@ -82,7 +82,7 @@ function EquationCard({
         </div>
 
         {/* KaTeX Equations */}
-        <div className="mt-3 space-y-1.5 rounded-lg border border-slate-800/90 bg-slate-950/70 px-3 py-2 text-xs">
+        <div className="mt-3 max-w-full min-w-0 space-y-1.5 overflow-x-auto rounded-lg border border-slate-800/90 bg-slate-950/70 px-3 py-2 text-xs">
           {equations.map((tex, i) => (
             <MathFormula key={i} tex={tex} displayMode />
           ))}
@@ -165,7 +165,7 @@ export function PhysicsReferenceView() {
   }, []);
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-[#090d16] px-6 py-6 text-slate-100">
+    <div className="w-full bg-[#090d16] px-3 py-4 text-slate-100 sm:px-6 sm:py-6 lg:h-full lg:overflow-y-auto">
       <div className="mx-auto max-w-7xl space-y-8">
         {/* Workspace Header */}
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-4">
@@ -511,7 +511,7 @@ export function PhysicsReferenceView() {
 
           {refOpen && (
             <div className="grid grid-cols-1 gap-4 border-t border-slate-800 p-4 md:grid-cols-2">
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+              <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <h4 className="font-semibold text-slate-200">
                   Level Turn Load Factor &amp; Turn Radius
                 </h4>
@@ -527,7 +527,7 @@ export function PhysicsReferenceView() {
                 </p>
               </div>
 
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+              <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <h4 className="font-semibold text-slate-200">
                   Parabolic Drag Polar &amp; Oswald Efficiency
                 </h4>
@@ -542,7 +542,7 @@ export function PhysicsReferenceView() {
                 </p>
               </div>
 
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+              <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <h4 className="font-semibold text-slate-200">
                   Best Glide / Maximum L/D Condition
                 </h4>
@@ -557,7 +557,7 @@ export function PhysicsReferenceView() {
                 </p>
               </div>
 
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+              <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
                 <h4 className="font-semibold text-slate-200">
                   Jet Breguet Range (For Comparison)
                 </h4>
