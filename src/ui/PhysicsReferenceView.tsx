@@ -366,12 +366,14 @@ export function PhysicsReferenceView() {
                   subtitle="Glauert VLM zero-lift shift (with >25° saturation) + Raymer/DATCOM viscous increments"
                   equations={[
                     String.raw`\theta_f = \arccos\!\left(2\frac{c_f}{c}-1\right), \quad \tau = 1 - \frac{\theta_f - \sin\theta_f}{\pi}, \quad \Delta\alpha_{0L} = -\eta_f\,\tau\,\delta_{\text{eff}}`,
+                    String.raw`\delta_{\text{eff}} = \begin{cases} \delta_f & \delta_f \le 25^\circ \\ 25^\circ + 12^\circ\tanh\!\left(\frac{\delta_f - 25^\circ}{12^\circ}\right) & \delta_f > 25^\circ \end{cases}`,
                     String.raw`\Delta C_{L,\max} = 0.9\,\Delta c_{l,\max,\text{ref}}\,f(\delta_f)\left(\frac{S_{\text{flap}}}{S}\right)\cos\Lambda_{hl}, \quad \Delta C_{D0,\text{flap}} = K_d\left(\frac{c_f}{c}\right)^{1.38}\left(\frac{S_{\text{flap}}}{S}\right)\sin^2\delta_f`,
+                    String.raw`\Delta C_{m,\text{flap}} = -k_F\sin\theta_f\!\left(1-\frac{c_f}{c}\right)\eta_f\,\delta_{\text{eff}}\left(\frac{S_{\text{flap}}}{S}\right)\frac{\bar{c}_{\text{flap}}}{\bar{c}}`,
                   ]}
                   glossary={[
                     { sym: '\\tau(c_f/c)', desc: 'Glauert effectiveness', unit: `${tau.toFixed(3)}` },
                     { sym: '\\eta_f', desc: 'Hinge eff. (P/S/F)', unit: '0.60 / 0.78 / 0.88' },
-                    { sym: '\\Delta C_{m,\\text{flap}}', desc: 'Nose-down moment', unit: `${output.delta_cm_flap.toFixed(4)}` },
+                    { sym: 'k_F', desc: 'Fowler moment mult.', unit: '1.25 F / 1.00 P,S' },
                     { sym: 'C_{L,\\max,3D}', desc: 'Flapped 3D CL_max', unit: `${output.cl_max_3d.toFixed(3)}` },
                   ]}
                   liveValues={[
@@ -768,7 +770,7 @@ export function PhysicsReferenceView() {
                   displayMode
                 />
                 <p className="mt-1.5 text-[11px] text-slate-400">
-                  Classical parabolic approximation for preliminary sizing. V1 computes{' '}
+                  Classical parabolic approximation for preliminary sizing. PlaneMod Pro computes{' '}
                   <MathFormula tex="C_{Di}" /> directly via 3D Kutta-Joukowski force
                   integration in the VLM solver.
                 </p>
