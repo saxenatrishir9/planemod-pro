@@ -4,8 +4,13 @@
  */
 
 import {
+  V_CRUISE_REF_MS,
   computePerformance,
   coupledWeight,
+  effectiveClMax3d,
+  flapDeltaCd0,
+  flapDeltaClMax,
+  flapDeltaCm,
   isaAtmosphere,
   parasiteDragCd0,
   propPowerAvailable,
@@ -32,6 +37,10 @@ export function analyze(
   const wing = wingDerived(config);
   const weights = coupledWeight(config, wing);
   const cd0 = parasiteDragCd0(config, wing, atmosphere, flight.airspeed_ms);
+  const delta_cd0_flap = flapDeltaCd0(config);
+  const delta_cl_max_flap = flapDeltaClMax(config, wing);
+  const delta_cm_flap = flapDeltaCm(config, wing);
+  const cl_max_3d = effectiveClMax3d(config, wing);
 
   const vlm = solveVlm(config, wing, flight);
 
@@ -42,6 +51,7 @@ export function analyze(
   const ld_ratio = cd_total > 0.0 ? vlm.cl / cd_total : 0.0;
   const lift_n = q_pa * config.area_m2 * vlm.cl;
   const drag_n = q_pa * config.area_m2 * cd_total;
+  const cm = vlm.cm + delta_cm_flap;
 
   const perf = computePerformance(
     config,
@@ -61,13 +71,15 @@ export function analyze(
     mach,
     q_pa,
     cd0,
+    delta_cd0_flap,
     cl: vlm.cl,
     cdi: vlm.cdi,
     cd_total,
     ld_ratio,
     lift_n,
     drag_n,
-    cm: vlm.cm,
+    cm,
+    delta_cm_flap,
     cm_alpha_per_rad: vlm.cm_alpha_per_rad,
     cl_alpha_per_rad: vlm.cl_alpha_per_rad,
     x_np_m: vlm.x_np_m,
@@ -76,11 +88,14 @@ export function analyze(
     spanwise_cl: vlm.spanwise_cl,
     spanwise_chord_m: vlm.spanwise_chord_m,
     max_section_cl: vlm.max_section_cl,
+    delta_cl_max_flap,
+    cl_max_3d,
     p_shaft_w: perf.p_shaft_w,
     p_avail_w: perf.p_avail_w,
     p_req_w: perf.p_req_w,
     v_stall_ms: perf.v_stall_ms,
     roc_ms: perf.roc_ms,
+    sink_rate_ms: perf.sink_rate_ms,
     range_km: perf.range_km,
     endurance_hr: perf.endurance_hr,
     is_stalled: vlm.is_stalled,
@@ -142,12 +157,14 @@ export function sweepPowerCurve(
   const atmosphere = isaAtmosphere(flight.altitude_m);
   const wing = wingDerived(config);
   const weights = coupledWeight(config, wing);
+  const deltaClMax = flapDeltaClMax(config, wing);
   const vStall = stallSpeed(
     weights.weight_n,
     atmosphere.rho,
     config.area_m2,
     config.cl_max_section,
     wing.sweep_rad,
+    deltaClMax,
   );
 
   // Anchor Oswald-effective k from VLM at a representative cruise CL
@@ -162,8 +179,9 @@ export function sweepPowerCurve(
   const count = Math.max(2, steps);
   const points: PowerCurvePoint[] = [];
 
-  const clMax3d =
-    0.9 * config.cl_max_section * Math.cos(wing.sweep_rad);
+  const clMax3d = effectiveClMax3d(config, wing);
+  const propulsionType = config.propulsionType ?? 'fixed_pitch';
+  const propDesignCruiseMs = config.propDesignCruiseMs ?? V_CRUISE_REF_MS;
 
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
@@ -180,6 +198,8 @@ export function sweepPowerCurve(
       config.prop_efficiency,
       atmosphere.rho,
       airspeed_ms,
+      propulsionType,
+      propDesignCruiseMs,
     );
     const roc_ms = (p_avail_w - p_req_w) / weights.weight_n;
 

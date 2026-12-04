@@ -6,6 +6,23 @@
 
 export type MaterialType = 'aluminum' | 'cfrp' | 'fiberglass' | 'wood_fabric';
 
+export type FlapType = 'plain' | 'slotted' | 'fowler';
+
+export const FLAP_TYPES: readonly FlapType[] = ['plain', 'slotted', 'fowler'];
+
+export type PropulsionType =
+  | 'fixed_pitch'
+  | 'constant_speed'
+  | 'electric'
+  | 'glider';
+
+export const PROPULSION_TYPES: readonly PropulsionType[] = [
+  'fixed_pitch',
+  'constant_speed',
+  'electric',
+  'glider',
+];
+
 export const MATERIAL_FACTORS: Record<MaterialType, number> = {
   aluminum: 1.0,
   cfrp: 0.85,
@@ -26,6 +43,12 @@ export interface AircraftConfig {
   cl_max_section: number;
   x_le_root_m: number;
 
+  // Flaps & high-lift (v2)
+  flapType: FlapType;
+  flapDeflectionDeg: number;
+  flapSpanFraction: number;
+  flapChordRatio: number;
+
   // Fuselage & empennage
   fuselage_length_m: number;
   fuselage_diameter_m: number;
@@ -39,9 +62,13 @@ export interface AircraftConfig {
 
   // Landing gear & propulsion
   retractable_gear: boolean;
+  propulsionType: PropulsionType;
+  propDesignCruiseMs: number;
   max_power_sl_w: number;
   prop_efficiency: number;
   bsfc_kg_per_ws: number;
+  batteryMassKg: number;
+  batteryWhPerKg: number;
 
   // Mass & structure
   material: MaterialType;
@@ -67,7 +94,7 @@ export interface InputBound {
 
 export type NumericInputKey = Exclude<
   keyof FullAircraftInput,
-  'naca_code' | 'retractable_gear' | 'material'
+  'naca_code' | 'retractable_gear' | 'material' | 'flapType' | 'propulsionType'
 >;
 
 export const INPUT_BOUNDS: Record<NumericInputKey, InputBound> = {
@@ -80,6 +107,9 @@ export const INPUT_BOUNDS: Record<NumericInputKey, InputBound> = {
   max_thickness_loc: { min: 0.15, max: 0.5 },
   cl_max_section: { min: 0.8, max: 2.5 },
   x_le_root_m: { min: 0.5, max: 6.0 },
+  flapDeflectionDeg: { min: 0.0, max: 40.0 },
+  flapSpanFraction: { min: 0.1, max: 0.7 },
+  flapChordRatio: { min: 0.15, max: 0.35 },
   fuselage_length_m: { min: 4.0, max: 18.0 },
   fuselage_diameter_m: { min: 0.5, max: 3.0 },
   h_area_m2: { min: 0.4, max: 8.0 },
@@ -89,9 +119,12 @@ export const INPUT_BOUNDS: Record<NumericInputKey, InputBound> = {
   v_area_m2: { min: 0.3, max: 5.0 },
   v_span_m: { min: 0.6, max: 4.0 },
   v_tc_ratio: { min: 0.04, max: 0.2 },
+  propDesignCruiseMs: { min: 20.0, max: 150.0 },
   max_power_sl_w: { min: 20000.0, max: 600000.0 },
   prop_efficiency: { min: 0.4, max: 0.95 },
   bsfc_kg_per_ws: { min: 3.0e-8, max: 2.0e-7 },
+  batteryMassKg: { min: 0.0, max: 500.0 },
+  batteryWhPerKg: { min: 100.0, max: 500.0 },
   payload_mass_kg: { min: 0.0, max: 1000.0 },
   fuel_mass_kg: { min: 0.0, max: 600.0 },
   reserve_fuel_kg: { min: 0.0, max: 150.0 },
@@ -113,6 +146,10 @@ export const C172S_BASELINE_CONFIG: AircraftConfig = {
   max_thickness_loc: 0.3,
   cl_max_section: 1.55,
   x_le_root_m: 2.15,
+  flapType: 'slotted',
+  flapDeflectionDeg: 0.0,
+  flapSpanFraction: 0.5,
+  flapChordRatio: 0.25,
   fuselage_length_m: 8.28,
   fuselage_diameter_m: 1.15,
   h_area_m2: 3.35,
@@ -123,9 +160,13 @@ export const C172S_BASELINE_CONFIG: AircraftConfig = {
   v_span_m: 1.5,
   v_tc_ratio: 0.09,
   retractable_gear: false,
+  propulsionType: 'fixed_pitch',
+  propDesignCruiseMs: 63.0,
   max_power_sl_w: 134226.0,
   prop_efficiency: 0.8,
   bsfc_kg_per_ws: 7.604e-8,
+  batteryMassKg: 0.0,
+  batteryWhPerKg: 220.0,
   material: 'aluminum',
   payload_mass_kg: 270.0,
   fuel_mass_kg: 144.2,
@@ -198,6 +239,7 @@ export interface SolverOutput {
   mach: number;
   q_pa: number;
   cd0: number;
+  delta_cd0_flap: number;
   cl: number;
   cdi: number;
   cd_total: number;
@@ -205,6 +247,7 @@ export interface SolverOutput {
   lift_n: number;
   drag_n: number;
   cm: number;
+  delta_cm_flap: number;
   cm_alpha_per_rad: number;
   cl_alpha_per_rad: number;
   x_np_m: number;
@@ -213,11 +256,14 @@ export interface SolverOutput {
   spanwise_cl: number[];
   spanwise_chord_m: number[];
   max_section_cl: number;
+  delta_cl_max_flap: number;
+  cl_max_3d: number;
   p_shaft_w: number;
   p_avail_w: number;
   p_req_w: number;
   v_stall_ms: number;
   roc_ms: number;
+  sink_rate_ms: number;
   range_km: number;
   endurance_hr: number;
   is_stalled: boolean;

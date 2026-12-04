@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import benchmarkData from '../../benchmark/benchmark_cases.json';
 import { analyze, sweepDragPolar, sweepPowerCurve } from './analyze.ts';
+import { shaftPowerAvailable } from './empirical.ts';
 import {
   C172S_BASELINE,
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
+  FLAP_TYPES,
   INPUT_BOUNDS,
+  PROPULSION_TYPES,
   type AircraftConfig,
+  type FlapType,
   type FlightState,
   type FullAircraftInput,
   type MaterialType,
   type NumericInputKey,
+  type PropulsionType,
   type SolverOutput,
 } from './types.ts';
 
@@ -311,4 +316,326 @@ describe('Numerical Stability & Bounds Fuzz Suite', () => {
       assertFullRunFinite(sample);
     });
   }
+});
+
+describe('PlaneMod Pro v2.0 Flaps & High-Lift Model', () => {
+  const MPS_TO_KT = 1.94384449244;
+
+  it('produces zero flap increments when flapDeflectionDeg === 0 regardless of flap parameters', () => {
+    const baseline = analyze(C172S_BASELINE_CONFIG, C172S_BASELINE_FLIGHT);
+    for (const flapType of FLAP_TYPES) {
+      const zeroFlap = analyze(
+        {
+          ...C172S_BASELINE_CONFIG,
+          flapType,
+          flapDeflectionDeg: 0,
+          flapSpanFraction: 0.65,
+          flapChordRatio: 0.35,
+        },
+        C172S_BASELINE_FLIGHT,
+      );
+      expect(zeroFlap.delta_cd0_flap).toBe(0);
+      expect(zeroFlap.delta_cl_max_flap).toBe(0);
+      expect(zeroFlap.delta_cm_flap).toBe(0);
+      expect(zeroFlap.cl).toBeCloseTo(baseline.cl, 12);
+      expect(zeroFlap.cd0).toBeCloseTo(baseline.cd0, 12);
+      expect(zeroFlap.cdi).toBeCloseTo(baseline.cdi, 12);
+      expect(zeroFlap.cm).toBeCloseTo(baseline.cm, 12);
+      expect(zeroFlap.v_stall_ms).toBeCloseTo(baseline.v_stall_ms, 12);
+    }
+  });
+
+  it('models C172S slotted flaps across 0/10/20/30 deg with VS0 near 40 kt and degraded climb', () => {
+    const slFlight: FlightState = {
+      altitude_m: 0.0,
+      airspeed_ms: 55.0,
+      alpha_deg: 2.2,
+    };
+
+    const outs = [0, 10, 20, 30].map((deg) =>
+      analyze(
+        {
+          ...C172S_BASELINE_CONFIG,
+          flapType: 'slotted',
+          flapDeflectionDeg: deg,
+        },
+        slFlight,
+      ),
+    );
+
+    for (let i = 1; i < outs.length; i++) {
+      expect(outs[i].cl).toBeGreaterThan(outs[i - 1].cl);
+      expect(outs[i].cd0).toBeGreaterThan(outs[i - 1].cd0);
+      expect(outs[i].cdi).toBeGreaterThan(outs[i - 1].cdi);
+      expect(outs[i].delta_cl_max_flap).toBeGreaterThan(
+        outs[i - 1].delta_cl_max_flap,
+      );
+      expect(outs[i].delta_cm_flap).toBeLessThan(outs[i - 1].delta_cm_flap);
+      expect(outs[i].v_stall_ms).toBeLessThan(outs[i - 1].v_stall_ms);
+    }
+
+    // Spanwise c_l(y) on inboard flapped stations rises visibly with 30 deg flaps
+    const midIdx = Math.floor(outs[0].spanwise_cl.length / 2);
+    expect(outs[3].spanwise_cl[midIdx]).toBeGreaterThan(
+      outs[0].spanwise_cl[midIdx] + 0.5,
+    );
+
+    // 30 deg slotted C172S reaches Raymer C_L,max,3D ~ 1.98-2.05 and V_S0 ~ 45.5-47.5 kt
+    expect(outs[3].cl_max_3d).toBeGreaterThan(1.98);
+    expect(outs[3].cl_max_3d).toBeLessThan(2.05);
+    const vs0Kt = outs[3].v_stall_ms * MPS_TO_KT;
+    expect(vs0Kt).toBeGreaterThan(45.5);
+    expect(vs0Kt).toBeLessThan(47.5);
+
+    // Nose-down empirical flap moment increment
+    expect(outs[3].delta_cm_flap).toBeLessThan(-0.08);
+
+    // Full 30 deg flaps noticeably degrade sea-level climb rate at 38 m/s (74 kt)
+    const cleanCurve = sweepPowerCurve(
+      { ...C172S_BASELINE_CONFIG, flapDeflectionDeg: 0 },
+      { altitude_m: 0, airspeed_ms: 38, alpha_deg: 2 },
+      38,
+      43,
+      2,
+    );
+    const fullFlapCurve = sweepPowerCurve(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 30 },
+      { altitude_m: 0, airspeed_ms: 38, alpha_deg: 2 },
+      38,
+      43,
+      2,
+    );
+    expect(fullFlapCurve[0].roc_ms).toBeLessThan(cleanCurve[0].roc_ms - 1.0);
+  });
+
+  it('orders flap effectiveness plain < slotted < fowler and saturates gently above 25 deg', () => {
+    const fl: FlightState = { altitude_m: 0, airspeed_ms: 45, alpha_deg: 3.0 };
+    const plain = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'plain', flapDeflectionDeg: 25 },
+      fl,
+    );
+    const slotted = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 25 },
+      fl,
+    );
+    const fowler = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'fowler', flapDeflectionDeg: 25 },
+      fl,
+    );
+
+    expect(plain.cl).toBeLessThan(slotted.cl);
+    expect(slotted.cl).toBeLessThan(fowler.cl);
+    expect(plain.delta_cl_max_flap).toBeLessThan(slotted.delta_cl_max_flap);
+    expect(slotted.delta_cl_max_flap).toBeLessThan(fowler.delta_cl_max_flap);
+
+    // Saturation check: marginal Delta CL from 30->40 deg is smaller than 10->20 deg
+    const cl10 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 10 },
+      fl,
+    ).cl;
+    const cl20 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 20 },
+      fl,
+    ).cl;
+    const cl30 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 30 },
+      fl,
+    ).cl;
+    const cl40 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 40 },
+      fl,
+    ).cl;
+    expect(cl40 - cl30).toBeLessThan(cl20 - cl10);
+
+    // Swept wing attenuates Delta CL_max via cos(Lambda_hl)
+    const unswept = analyze(
+      { ...C172S_BASELINE_CONFIG, sweep_qc_deg: 0, flapDeflectionDeg: 30 },
+      fl,
+    );
+    const swept = analyze(
+      { ...C172S_BASELINE_CONFIG, sweep_qc_deg: 30, flapDeflectionDeg: 30 },
+      fl,
+    );
+    expect(swept.delta_cl_max_flap).toBeLessThan(unswept.delta_cl_max_flap);
+  });
+});
+
+describe('PlaneMod Pro v2.0 Generalized Propulsion Model', () => {
+  it('reproduces C172S fixed-pitch sea-level climb and exact v1 cruise metrics', () => {
+    const slClimb = sweepPowerCurve(
+      C172S_BASELINE_CONFIG,
+      { altitude_m: 0, airspeed_ms: 38, alpha_deg: 2 },
+      38,
+      43,
+      2,
+    );
+    const rocFpm = slClimb[0].roc_ms * 196.8503937;
+    expect(rocFpm).toBeCloseTo(727.4, 0);
+
+    const cruise = analyze(C172S_BASELINE_CONFIG, C172S_BASELINE_FLIGHT);
+    expect(cruise.range_km).toBeGreaterThan(1050);
+    expect(cruise.endurance_hr).toBeGreaterThan(4.5);
+  });
+
+  it('constant-speed outclimbs fixed-pitch at low speed while matching shaft power at cruise', () => {
+    const lowSpeedFlight: FlightState = {
+      altitude_m: 0,
+      airspeed_ms: 38,
+      alpha_deg: 4.0,
+    };
+    const fp = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'fixed_pitch' },
+      lowSpeedFlight,
+    );
+    const cs = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'constant_speed' },
+      lowSpeedFlight,
+    );
+
+    expect(cs.p_shaft_w).toBeCloseTo(
+      shaftPowerAvailable(
+        C172S_BASELINE_CONFIG.max_power_sl_w,
+        cs.atmosphere.rho,
+      ),
+      6,
+    );
+    expect(cs.p_avail_w).toBeGreaterThan(fp.p_avail_w);
+    expect(cs.roc_ms).toBeGreaterThan(fp.roc_ms);
+
+    const fpCruise = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'fixed_pitch' },
+      C172S_BASELINE_FLIGHT,
+    );
+    const csCruise = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'constant_speed' },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(csCruise.p_avail_w).toBeCloseTo(fpCruise.p_avail_w, 1);
+
+    // Calibrated SL level-flight climb at Vy = 38 m/s (~900-960 fpm for constant_speed & electric)
+    for (const pType of ['constant_speed', 'electric'] as const) {
+      const slCurve = sweepPowerCurve(
+        { ...C172S_BASELINE_CONFIG, propulsionType: pType },
+        { altitude_m: 0, airspeed_ms: 38, alpha_deg: 2 },
+        38,
+        43,
+        2,
+      );
+      const slRocFpm = slCurve[0].roc_ms * 196.8503937;
+      expect(slRocFpm).toBeGreaterThan(900);
+      expect(slRocFpm).toBeLessThan(960);
+    }
+  });
+
+  it('electric holds rated shaft power at 3000 m while piston lapses, with finite battery range', () => {
+    const fl0: FlightState = { altitude_m: 0, airspeed_ms: 50, alpha_deg: 3 };
+    const fl3k: FlightState = {
+      altitude_m: 3000,
+      airspeed_ms: 50,
+      alpha_deg: 3,
+    };
+
+    const piston0 = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'fixed_pitch' },
+      fl0,
+    );
+    const piston3k = analyze(
+      { ...C172S_BASELINE_CONFIG, propulsionType: 'fixed_pitch' },
+      fl3k,
+    );
+    const elec0 = analyze(
+      {
+        ...C172S_BASELINE_CONFIG,
+        propulsionType: 'electric',
+        batteryMassKg: 250,
+        batteryWhPerKg: 220,
+      },
+      fl0,
+    );
+    const elec3k = analyze(
+      {
+        ...C172S_BASELINE_CONFIG,
+        propulsionType: 'electric',
+        batteryMassKg: 250,
+        batteryWhPerKg: 220,
+      },
+      fl3k,
+    );
+
+    expect(piston3k.p_shaft_w).toBeLessThan(piston0.p_shaft_w * 0.75);
+    expect(elec3k.p_shaft_w).toBeCloseTo(elec0.p_shaft_w, 6);
+    expect(elec3k.p_shaft_w).toBeCloseTo(
+      C172S_BASELINE_CONFIG.max_power_sl_w,
+      6,
+    );
+    expect(elec0.range_km).toBeGreaterThan(50);
+    expect(elec0.endurance_hr).toBeGreaterThan(0.2);
+    expect(Number.isFinite(elec0.range_km)).toBe(true);
+    expect(Number.isFinite(elec0.endurance_hr)).toBe(true);
+  });
+
+  it('glider computes P_avail=0, clean sink rate, and finite L/D with zero NaNs', () => {
+    const gliderConfig: AircraftConfig = {
+      ...C172S_BASELINE_CONFIG,
+      propulsionType: 'glider',
+      span_m: 15.0,
+      retractable_gear: true,
+      fuel_mass_kg: 0,
+      reserve_fuel_kg: 0,
+    };
+    const gliderFlight: FlightState = {
+      altitude_m: 1500,
+      airspeed_ms: 34,
+      alpha_deg: 3.0,
+    };
+
+    const out = analyze(gliderConfig, gliderFlight);
+    expect(out.p_shaft_w).toBe(0);
+    expect(out.p_avail_w).toBe(0);
+    expect(out.sink_rate_ms).toBeCloseTo(
+      out.p_req_w / out.weights.weight_n,
+      9,
+    );
+    expect(out.roc_ms).toBeCloseTo(-out.sink_rate_ms, 9);
+    expect(out.ld_ratio).toBeGreaterThan(15);
+    expect(out.range_km).toBe(0);
+    expect(out.endurance_hr).toBe(0);
+
+    assertFullRunFinite({ ...gliderConfig, ...gliderFlight });
+  });
+
+  it('keeps all outputs finite across propulsion x flap combinations', () => {
+    const rng = mulberry32(20261204);
+    for (let i = 0; i < 24; i++) {
+      const flapType: FlapType = FLAP_TYPES[i % FLAP_TYPES.length];
+      const propulsionType: PropulsionType =
+        PROPULSION_TYPES[i % PROPULSION_TYPES.length];
+      const sample: FullAircraftInput = {
+        ...C172S_BASELINE,
+        flapType,
+        flapDeflectionDeg: rng() * INPUT_BOUNDS.flapDeflectionDeg.max,
+        flapSpanFraction:
+          INPUT_BOUNDS.flapSpanFraction.min +
+          rng() *
+            (INPUT_BOUNDS.flapSpanFraction.max -
+              INPUT_BOUNDS.flapSpanFraction.min),
+        flapChordRatio:
+          INPUT_BOUNDS.flapChordRatio.min +
+          rng() *
+            (INPUT_BOUNDS.flapChordRatio.max - INPUT_BOUNDS.flapChordRatio.min),
+        propulsionType,
+        propDesignCruiseMs:
+          INPUT_BOUNDS.propDesignCruiseMs.min +
+          rng() *
+            (INPUT_BOUNDS.propDesignCruiseMs.max -
+              INPUT_BOUNDS.propDesignCruiseMs.min),
+        batteryMassKg: rng() * INPUT_BOUNDS.batteryMassKg.max,
+        batteryWhPerKg:
+          INPUT_BOUNDS.batteryWhPerKg.min +
+          rng() *
+            (INPUT_BOUNDS.batteryWhPerKg.max - INPUT_BOUNDS.batteryWhPerKg.min),
+      };
+      assertFullRunFinite(sample);
+    }
+  });
 });

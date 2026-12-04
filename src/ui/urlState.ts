@@ -7,13 +7,17 @@
 import {
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
+  FLAP_TYPES,
   INPUT_BOUNDS,
   MATERIAL_FACTORS,
+  PROPULSION_TYPES,
   clampInput,
   type AircraftConfig,
+  type FlapType,
   type FlightState,
   type MaterialType,
   type NumericInputKey,
+  type PropulsionType,
 } from '../physics/types.ts';
 import type { UnitSystem } from './units.ts';
 
@@ -125,6 +129,20 @@ export function decodeDesignFromQuery(search: string): DecodedDesignState {
         } else if (key === 'material') {
           if (typeof val === 'string' && val in MATERIAL_FACTORS) {
             config.material = val as MaterialType;
+          }
+        } else if (key === 'flapType') {
+          if (
+            typeof val === 'string' &&
+            (FLAP_TYPES as readonly string[]).includes(val)
+          ) {
+            config.flapType = val as FlapType;
+          }
+        } else if (key === 'propulsionType') {
+          if (
+            typeof val === 'string' &&
+            (PROPULSION_TYPES as readonly string[]).includes(val)
+          ) {
+            config.propulsionType = val as PropulsionType;
           }
         } else if (key === 'retractable_gear') {
           if (typeof val === 'boolean') {
