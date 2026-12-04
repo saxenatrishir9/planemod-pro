@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import {
   INPUT_BOUNDS,
+  type FlapType,
   type MaterialType,
   type NumericInputKey,
+  type PropulsionType,
 } from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import {
@@ -34,6 +36,21 @@ const MATERIAL_OPTIONS: { id: MaterialType; label: string }[] = [
   { id: 'cfrp', label: 'CFRP Composite (0.85×)' },
   { id: 'fiberglass', label: 'Fiberglass (0.93×)' },
   { id: 'wood_fabric', label: 'Wood & Fabric (1.10×)' },
+];
+
+const FLAP_TYPE_OPTIONS: { id: FlapType; label: string }[] = [
+  { id: 'plain', label: 'Plain' },
+  { id: 'slotted', label: 'Slotted' },
+  { id: 'fowler', label: 'Fowler' },
+];
+
+const FLAP_DETENTS = [0, 10, 20, 30] as const;
+
+const PROPULSION_OPTIONS: { id: PropulsionType; label: string }[] = [
+  { id: 'fixed_pitch', label: 'Fixed-Pitch' },
+  { id: 'constant_speed', label: 'Const-Speed' },
+  { id: 'electric', label: 'Electric' },
+  { id: 'glider', label: 'Glider' },
 ];
 
 interface UnitSliderProps {
@@ -224,6 +241,82 @@ export function InputSidebar({
               decimals={2}
               onChangeSI={(v) => setConfigField('x_le_root_m', v)}
             />
+
+            {/* High-Lift Flaps Controls */}
+            <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/55 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+                  High-Lift Flaps
+                </span>
+                <span className="font-mono text-[11px] text-sky-300">
+                  {config.flapDeflectionDeg.toFixed(0)}°
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 rounded-md border border-slate-800 bg-slate-950 p-0.5">
+                {FLAP_TYPE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setConfigField('flapType', opt.id)}
+                    className={`cursor-pointer rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                      config.flapType === opt.id
+                        ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <UnitSlider
+                id="flap-deflection"
+                label="Deflection"
+                boundKey="flapDeflectionDeg"
+                valueSI={config.flapDeflectionDeg}
+                kind="angle"
+                decimals={0}
+                onChangeSI={(v) => setConfigField('flapDeflectionDeg', v)}
+              />
+
+              <div className="grid grid-cols-4 gap-1">
+                {FLAP_DETENTS.map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    onClick={() => setConfigField('flapDeflectionDeg', deg)}
+                    className={`cursor-pointer rounded border py-1 font-mono text-[11px] transition ${
+                      Math.abs(config.flapDeflectionDeg - deg) < 0.5
+                        ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+
+              <UnitSlider
+                id="flap-span"
+                label="Span Fraction"
+                boundKey="flapSpanFraction"
+                valueSI={config.flapSpanFraction}
+                kind="percent"
+                decimals={0}
+                onChangeSI={(v) => setConfigField('flapSpanFraction', v)}
+              />
+
+              <UnitSlider
+                id="flap-chord"
+                label="Chord Ratio"
+                boundKey="flapChordRatio"
+                valueSI={config.flapChordRatio}
+                kind="percent"
+                decimals={0}
+                onChangeSI={(v) => setConfigField('flapChordRatio', v)}
+              />
+            </div>
           </>
         )}
 
@@ -316,24 +409,110 @@ export function InputSidebar({
 
         {activeTab === 'power' && (
           <>
-            <UnitSlider
-              id="power-sl"
-              label="Max SL Power"
-              boundKey="max_power_sl_w"
-              valueSI={config.max_power_sl_w}
-              kind="power"
-              decimals={1}
-              onChangeSI={(v) => setConfigField('max_power_sl_w', v)}
-            />
-            <UnitSlider
-              id="prop-eff"
-              label="Propeller Efficiency"
-              boundKey="prop_efficiency"
-              valueSI={config.prop_efficiency}
-              kind="ratio"
-              decimals={2}
-              onChangeSI={(v) => setConfigField('prop_efficiency', v)}
-            />
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-slate-300">
+                Propulsion Mode
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-md border border-slate-800 bg-slate-900/70 p-1">
+                {PROPULSION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setConfigField('propulsionType', opt.id)}
+                    className={`cursor-pointer rounded px-2 py-1.5 text-[11px] font-medium transition ${
+                      config.propulsionType === opt.id
+                        ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {config.propulsionType !== 'glider' && (
+              <>
+                <UnitSlider
+                  id="power-sl"
+                  label="Max SL Power"
+                  boundKey="max_power_sl_w"
+                  valueSI={config.max_power_sl_w}
+                  kind="power"
+                  decimals={1}
+                  onChangeSI={(v) => setConfigField('max_power_sl_w', v)}
+                />
+                <UnitSlider
+                  id="prop-eff"
+                  label="Propeller Efficiency"
+                  boundKey="prop_efficiency"
+                  valueSI={config.prop_efficiency}
+                  kind="ratio"
+                  decimals={2}
+                  onChangeSI={(v) => setConfigField('prop_efficiency', v)}
+                />
+              </>
+            )}
+
+            {(config.propulsionType === 'fixed_pitch' ||
+              config.propulsionType === 'constant_speed') && (
+              <UnitSlider
+                id="prop-cruise"
+                label="Design Cruise Speed"
+                boundKey="propDesignCruiseMs"
+                valueSI={config.propDesignCruiseMs}
+                kind="airspeed"
+                decimals={1}
+                onChangeSI={(v) => setConfigField('propDesignCruiseMs', v)}
+              />
+            )}
+
+            {config.propulsionType === 'electric' && (
+              <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/55 p-3">
+                <div className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+                  Battery Pack
+                </div>
+                <UnitSlider
+                  id="battery-mass"
+                  label="Battery Mass"
+                  boundKey="batteryMassKg"
+                  valueSI={config.batteryMassKg}
+                  kind="mass"
+                  decimals={0}
+                  onChangeSI={(v) => setConfigField('batteryMassKg', v)}
+                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label
+                      htmlFor="battery-wh"
+                      className="font-medium text-slate-300"
+                    >
+                      Specific Energy
+                    </label>
+                    <span className="font-mono text-sky-300">
+                      {config.batteryWhPerKg.toFixed(0)} Wh/kg
+                    </span>
+                  </div>
+                  <input
+                    id="battery-wh"
+                    type="range"
+                    min={INPUT_BOUNDS.batteryWhPerKg.min}
+                    max={INPUT_BOUNDS.batteryWhPerKg.max}
+                    step={5}
+                    value={config.batteryWhPerKg}
+                    onChange={(e) =>
+                      setConfigField('batteryWhPerKg', Number(e.target.value))
+                    }
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-slate-800 accent-sky-400"
+                  />
+                  <div className="flex justify-between text-[10px] text-slate-500">
+                    <span>{INPUT_BOUNDS.batteryWhPerKg.min} Wh/kg</span>
+                    <span>{INPUT_BOUNDS.batteryWhPerKg.max} Wh/kg</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label
                 htmlFor="material-select"
@@ -365,15 +544,18 @@ export function InputSidebar({
               decimals={0}
               onChangeSI={(v) => setConfigField('payload_mass_kg', v)}
             />
-            <UnitSlider
-              id="fuel"
-              label="Fuel Mass"
-              boundKey="fuel_mass_kg"
-              valueSI={config.fuel_mass_kg}
-              kind="mass"
-              decimals={0}
-              onChangeSI={(v) => setConfigField('fuel_mass_kg', v)}
-            />
+            {(config.propulsionType === 'fixed_pitch' ||
+              config.propulsionType === 'constant_speed') && (
+              <UnitSlider
+                id="fuel"
+                label="Fuel Mass"
+                boundKey="fuel_mass_kg"
+                valueSI={config.fuel_mass_kg}
+                kind="mass"
+                decimals={0}
+                onChangeSI={(v) => setConfigField('fuel_mass_kg', v)}
+              />
+            )}
             <UnitSlider
               id="xcg"
               label="CG Position (x_cg)"

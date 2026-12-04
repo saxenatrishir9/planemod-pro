@@ -266,6 +266,10 @@ export interface SolverOutput {
   sink_rate_ms: number;
   range_km: number;
   endurance_hr: number;
+  takeoffGroundRollM: number | null;
+  takeoffDistance50ftM: number | null;
+  landingGroundRollM: number;
+  landingDistance50ftM: number;
   is_stalled: boolean;
   is_unstable: boolean;
   is_power_insufficient: boolean;

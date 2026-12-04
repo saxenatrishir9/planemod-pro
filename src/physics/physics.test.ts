@@ -639,3 +639,72 @@ describe('PlaneMod Pro v2.0 Generalized Propulsion Model', () => {
     }
   });
 });
+
+describe('PlaneMod Pro v2.0 Takeoff & Landing Field Length Model', () => {
+  it('predicts realistic C172S SL takeoff (10 deg flaps) and landing (30 deg flaps) field lengths', () => {
+    const slFlight: FlightState = {
+      altitude_m: 0.0,
+      airspeed_ms: 55.0,
+      alpha_deg: 2.0,
+    };
+
+    const clean = analyze(
+      { ...C172S_BASELINE_CONFIG, flapDeflectionDeg: 0 },
+      slFlight,
+    );
+    const to10 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 10 },
+      slFlight,
+    );
+    const ldg30 = analyze(
+      { ...C172S_BASELINE_CONFIG, flapType: 'slotted', flapDeflectionDeg: 30 },
+      slFlight,
+    );
+
+    expect(to10.takeoffGroundRollM).not.toBeNull();
+    expect(to10.takeoffDistance50ftM).not.toBeNull();
+    expect(to10.takeoffGroundRollM!).toBeGreaterThan(260);
+    expect(to10.takeoffGroundRollM!).toBeLessThan(340);
+    expect(to10.takeoffDistance50ftM!).toBeGreaterThan(460);
+    expect(to10.takeoffDistance50ftM!).toBeLessThan(560);
+
+    expect(ldg30.landingGroundRollM).toBeGreaterThan(150);
+    expect(ldg30.landingGroundRollM).toBeLessThan(225);
+    expect(ldg30.landingDistance50ftM).toBeGreaterThan(370);
+    expect(ldg30.landingDistance50ftM).toBeLessThan(475);
+
+    // Dropping flaps shortens both landing ground roll and 50 ft landing distance vs. clean wing
+    expect(ldg30.landingGroundRollM).toBeLessThan(clean.landingGroundRollM);
+    expect(ldg30.landingDistance50ftM).toBeLessThan(clean.landingDistance50ftM);
+  });
+
+  it('returns null takeoff distances and finite landing distance for glider and zero-climb cases', () => {
+    const gliderOut = analyze(
+      {
+        ...C172S_BASELINE_CONFIG,
+        propulsionType: 'glider',
+        span_m: 15.0,
+        fuel_mass_kg: 0,
+      },
+      { altitude_m: 0, airspeed_ms: 35, alpha_deg: 2.0 },
+    );
+    expect(gliderOut.takeoffGroundRollM).toBeNull();
+    expect(gliderOut.takeoffDistance50ftM).toBeNull();
+    expect(Number.isFinite(gliderOut.landingGroundRollM)).toBe(true);
+    expect(Number.isFinite(gliderOut.landingDistance50ftM)).toBe(true);
+    expect(gliderOut.landingDistance50ftM).toBeGreaterThan(
+      gliderOut.landingGroundRollM,
+    );
+
+    const underpowered = analyze(
+      {
+        ...C172S_BASELINE_CONFIG,
+        max_power_sl_w: 20000,
+        payload_mass_kg: 1000,
+      },
+      { altitude_m: 11000, airspeed_ms: 40, alpha_deg: 4.0 },
+    );
+    expect(underpowered.takeoffGroundRollM).toBeNull();
+    expect(underpowered.takeoffDistance50ftM).toBeNull();
+  });
+});

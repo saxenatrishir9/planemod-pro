@@ -3,13 +3,15 @@ import { useAircraftStore } from '../store/useAircraftStore.ts';
 interface AlertItem {
   id: string;
   label: string;
-  tone: 'red' | 'amber' | 'green';
+  tone: 'red' | 'amber' | 'green' | 'sky';
 }
 
 export function AlertBadges() {
+  const config = useAircraftStore((s) => s.config);
   const output = useAircraftStore((s) => s.output);
   const flight = useAircraftStore((s) => s.flight);
 
+  const isGlider = config.propulsionType === 'glider';
   const alerts: AlertItem[] = [];
 
   if (output.is_stalled || flight.airspeed_ms < output.v_stall_ms) {
@@ -22,7 +24,13 @@ export function AlertBadges() {
     alerts.push({ id: 'marginal', label: 'MARGINAL STABILITY', tone: 'amber' });
   }
 
-  if (output.roc_ms < 0) {
+  if (isGlider) {
+    alerts.push({
+      id: 'glider',
+      label: `UNPOWERED GLIDER · L/D ${output.ld_ratio.toFixed(1)}`,
+      tone: 'sky',
+    });
+  } else if (output.roc_ms < 0) {
     alerts.push({
       id: 'power',
       label: 'INSUFFICIENT POWER (SINKING)',
@@ -46,13 +54,17 @@ export function AlertBadges() {
             ? 'border-red-500/50 bg-red-950/85 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.25)]'
             : a.tone === 'amber'
               ? 'border-amber-500/50 bg-amber-950/85 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
-              : 'border-emerald-500/45 bg-emerald-950/80 text-emerald-200';
+              : a.tone === 'sky'
+                ? 'border-sky-500/50 bg-sky-950/85 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.2)]'
+                : 'border-emerald-500/45 bg-emerald-950/80 text-emerald-200';
         const dot =
           a.tone === 'red'
             ? 'bg-red-400'
             : a.tone === 'amber'
               ? 'bg-amber-400'
-              : 'bg-emerald-400';
+              : a.tone === 'sky'
+                ? 'bg-sky-400'
+                : 'bg-emerald-400';
 
         return (
           <div

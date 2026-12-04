@@ -321,7 +321,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   const showCgNp = useAircraftStore((s) => s.showCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
 
-  const { wingBodyGeo, flapsGeo, aileronsGeo } = useMemo(
+  const { wingBodyGeo, flapsGeo, flapTracksGeo, aileronsGeo } = useMemo(
     () => buildMainWingBundle(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -333,6 +333,11 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       config.naca_code,
       config.thickness_ratio,
       config.x_le_root_m,
+      config.fuselage_diameter_m,
+      config.flapType,
+      config.flapDeflectionDeg,
+      config.flapSpanFraction,
+      config.flapChordRatio,
     ],
   );
 
@@ -392,6 +397,9 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       config.sweep_qc_deg,
       config.dihedral_deg,
       config.x_le_root_m,
+      config.fuselage_diameter_m,
+      config.flapSpanFraction,
+      config.flapChordRatio,
       config.h_area_m2,
       config.h_span_m,
       config.h_arm_m,
@@ -490,6 +498,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
 
   useEffect(() => () => wingBodyGeo.dispose(), [wingBodyGeo]);
   useEffect(() => () => flapsGeo.dispose(), [flapsGeo]);
+  useEffect(() => () => flapTracksGeo.dispose(), [flapTracksGeo]);
   useEffect(() => () => aileronsGeo.dispose(), [aileronsGeo]);
   useEffect(() => () => pylonGeo?.dispose(), [pylonGeo]);
   useEffect(() => () => hStabGeo.dispose(), [hStabGeo]);
@@ -550,12 +559,19 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
 
   return (
     <group position={[-3.3, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      {/* Main Wing structural body + distinct slotted flaps & ailerons */}
+      {/* Main Wing structural body + distinct animated flaps & ailerons */}
       <mesh geometry={wingBodyGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#f8fafc" metalness={0.12} roughness={0.25} />
       </mesh>
       <mesh geometry={flapsGeo} castShadow receiveShadow>
-        <meshStandardMaterial color="#e2e8f0" metalness={0.16} roughness={0.28} />
+        <meshStandardMaterial
+          color={config.flapDeflectionDeg > 0 ? '#cbd5e1' : '#e2e8f0'}
+          metalness={0.22}
+          roughness={0.3}
+        />
+      </mesh>
+      <mesh geometry={flapTracksGeo} castShadow receiveShadow>
+        <meshStandardMaterial color="#64748b" metalness={0.75} roughness={0.32} />
       </mesh>
       <mesh geometry={aileronsGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#e2e8f0" metalness={0.16} roughness={0.28} />
@@ -658,7 +674,10 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       </mesh>
 
       {/* Sculpted Propeller & Chrome Spinner */}
-      <PropellerAssembly anchors={anchors} spinEnabled={spinProp} />
+      <PropellerAssembly
+        anchors={anchors}
+        spinEnabled={spinProp && config.propulsionType !== 'glider'}
+      />
 
       {/* Tricycle Landing Gear decoupled from Wing Root X */}
       {!config.retractable_gear && <TricycleLandingGear anchors={anchors} />}

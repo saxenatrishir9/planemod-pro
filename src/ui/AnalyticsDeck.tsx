@@ -105,12 +105,41 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
     [],
   );
 
-  // 2. Power Curve traces & layout
+  // 2. Power Curve (or Sink Rate Polar for Glider) traces & layout
+  const isGlider = config.propulsionType === 'glider';
   const speedUnit = unitLabel('airspeed', unitSystem);
   const powerUnit = unitLabel('power', unitSystem);
+  const rocUnit = unitLabel('roc', unitSystem);
 
-  const powerData = useMemo(
-    () => [
+  const powerData = useMemo(() => {
+    if (isGlider) {
+      return [
+        {
+          x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
+          y: powerPoints.map((p) => toDisplay(-p.roc_ms, 'roc', unitSystem)),
+          type: 'scatter' as const,
+          mode: 'lines' as const,
+          name: 'Sink Rate',
+          line: { color: '#38bdf8', width: 2 },
+          hovertemplate: `V: %{x:.1f} ${speedUnit}<br>V_sink: %{y:.2f} ${rocUnit}<extra></extra>`,
+        },
+        {
+          x: [toDisplay(flight.airspeed_ms, 'airspeed', unitSystem)],
+          y: [toDisplay(output.sink_rate_ms, 'roc', unitSystem)],
+          type: 'scatter' as const,
+          mode: 'markers' as const,
+          name: 'Current V',
+          marker: {
+            color: '#f59e0b',
+            size: 8,
+            line: { color: '#ffffff', width: 1.5 },
+          },
+          hovertemplate: `Now: %{x:.1f} ${speedUnit}, %{y:.2f} ${rocUnit}<extra></extra>`,
+        },
+      ];
+    }
+
+    return [
       {
         x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
         y: powerPoints.map((p) => toDisplay(p.p_avail_w, 'power', unitSystem)),
@@ -142,19 +171,37 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
         },
         hovertemplate: `Now: %{x:.1f} ${speedUnit}, %{y:.1f} ${powerUnit}<extra></extra>`,
       },
-    ],
-    [powerPoints, unitSystem, powerUnit, speedUnit, flight.airspeed_ms, output.p_req_w],
-  );
+    ];
+  }, [
+    isGlider,
+    powerPoints,
+    unitSystem,
+    powerUnit,
+    rocUnit,
+    speedUnit,
+    flight.airspeed_ms,
+    output.p_req_w,
+    output.sink_rate_ms,
+  ]);
 
   const powerLayout = useMemo(
-    () => ({
-      title: { text: `Power Curve (${powerUnit} vs ${speedUnit})`, font: { size: 11, color: '#cbd5e1' }, x: 0.02 },
-      showlegend: true,
-      legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
-      xaxis: { title: { text: `Airspeed (${speedUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
-      yaxis: { title: { text: `Power (${powerUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
-    }),
-    [powerUnit, speedUnit],
+    () =>
+      isGlider
+        ? {
+            title: { text: `Sink Rate Polar (${rocUnit} vs ${speedUnit})`, font: { size: 11, color: '#cbd5e1' }, x: 0.02 },
+            showlegend: true,
+            legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
+            xaxis: { title: { text: `Airspeed (${speedUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+            yaxis: { title: { text: `Sink Rate (${rocUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+          }
+        : {
+            title: { text: `Power Curve (${powerUnit} vs ${speedUnit})`, font: { size: 11, color: '#cbd5e1' }, x: 0.02 },
+            showlegend: true,
+            legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
+            xaxis: { title: { text: `Airspeed (${speedUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+            yaxis: { title: { text: `Power (${powerUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
+          },
+    [isGlider, powerUnit, rocUnit, speedUnit],
   );
 
   // 3. Spanwise Lift Distribution traces & layout
@@ -252,11 +299,13 @@ export function AnalyticsDeck({
         ? 'text-amber-400'
         : 'text-emerald-400';
 
+  const isGlider = config.propulsionType === 'glider';
+
   return (
     <section className="flex shrink-0 flex-col border-t border-slate-800 bg-slate-950/95">
-      {/* Top Bar: 6 KPI Cards + Desktop Collapse Toggle */}
+      {/* Top Bar: 8 KPI Cards + Desktop Collapse Toggle */}
       <div className="flex items-stretch gap-2 px-3 py-2">
-        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
           <KpiCard
             label="L/D Ratio"
             value={output.ld_ratio.toFixed(2)}
@@ -269,13 +318,28 @@ export function AnalyticsDeck({
             sub={`Empty ${formatQuantity(output.weights.m_empty_kg, 'mass', unitSystem, 0)}`}
           />
           <KpiCard
-            label="Rate of Climb"
-            value={formatQuantity(output.roc_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0)}
-            sub={`P_avail ${formatQuantity(output.p_avail_w, 'power', unitSystem, 1)}`}
-            accentClass={output.roc_ms < 0 ? 'text-amber-400' : 'text-emerald-400'}
+            label={isGlider ? 'Sink Rate' : 'Rate of Climb'}
+            value={formatQuantity(
+              isGlider ? output.sink_rate_ms : output.roc_ms,
+              'roc',
+              unitSystem,
+              unitSystem === 'si' ? 2 : 0,
+            )}
+            sub={
+              isGlider
+                ? `Unpowered · L/D ${output.ld_ratio.toFixed(1)}`
+                : `P_avail ${formatQuantity(output.p_avail_w, 'power', unitSystem, 1)}`
+            }
+            accentClass={
+              isGlider
+                ? 'text-sky-300'
+                : output.roc_ms < 0
+                  ? 'text-amber-400'
+                  : 'text-emerald-400'
+            }
           />
           <KpiCard
-            label="V_S1 Stall (EAS)"
+            label={config.flapDeflectionDeg > 0 ? 'V_S0 Stall (EAS)' : 'V_S1 Stall (EAS)'}
             value={formatQuantity(vStallEas, 'airspeed', unitSystem, 1)}
             sub={`TAS ${formatQuantity(output.v_stall_ms, 'airspeed', unitSystem, 1)} · c_l ${output.max_section_cl.toFixed(2)}/${config.cl_max_section.toFixed(2)}`}
             accentClass={output.is_stalled ? 'text-red-400' : 'text-slate-100'}
@@ -288,9 +352,30 @@ export function AnalyticsDeck({
           />
           <KpiCard
             label="Range & Endurance"
-            value={formatQuantity(output.range_km, 'range', unitSystem, 0)}
-            sub={`${output.endurance_hr.toFixed(2)} hr endurance`}
+            value={isGlider ? '—' : formatQuantity(output.range_km, 'range', unitSystem, 0)}
+            sub={isGlider ? 'Unpowered glide' : `${output.endurance_hr.toFixed(2)} hr endurance`}
             accentClass="text-cyan-300"
+          />
+          <KpiCard
+            label="Takeoff (50 ft)"
+            value={
+              output.takeoffDistance50ftM !== null
+                ? formatQuantity(output.takeoffDistance50ftM, 'length', unitSystem, 0)
+                : '—'
+            }
+            sub={
+              output.takeoffGroundRollM !== null
+                ? `Roll ${formatQuantity(output.takeoffGroundRollM, 'length', unitSystem, 0)}`
+                : isGlider
+                  ? 'Unpowered'
+                  : 'Cannot climb'
+            }
+            accentClass={output.takeoffDistance50ftM !== null ? 'text-slate-100' : 'text-slate-400'}
+          />
+          <KpiCard
+            label="Landing (50 ft)"
+            value={formatQuantity(output.landingDistance50ftM, 'length', unitSystem, 0)}
+            sub={`Roll ${formatQuantity(output.landingGroundRollM, 'length', unitSystem, 0)}`}
           />
         </div>
 

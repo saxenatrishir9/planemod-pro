@@ -5,6 +5,7 @@
 
 import {
   V_CRUISE_REF_MS,
+  computeFieldPerformance,
   computePerformance,
   coupledWeight,
   effectiveClMax3d,
@@ -63,6 +64,7 @@ export function analyze(
     cd_total,
     drag_n,
   );
+  const field = computeFieldPerformance(config, atmosphere, wing, weights);
 
   return {
     atmosphere,
@@ -98,6 +100,10 @@ export function analyze(
     sink_rate_ms: perf.sink_rate_ms,
     range_km: perf.range_km,
     endurance_hr: perf.endurance_hr,
+    takeoffGroundRollM: field.takeoffGroundRollM,
+    takeoffDistance50ftM: field.takeoffDistance50ftM,
+    landingGroundRollM: field.landingGroundRollM,
+    landingDistance50ftM: field.landingDistance50ftM,
     is_stalled: vlm.is_stalled,
     is_unstable: vlm.static_margin < 0.0,
     is_power_insufficient: perf.p_avail_w < perf.p_req_w,

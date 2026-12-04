@@ -9,8 +9,10 @@ import * as THREE from 'three';
 import { wingDerived } from '../physics/empirical.ts';
 import type { AircraftConfig } from '../physics/types.ts';
 import {
+  evalNaca4AtXi,
   generateNaca4Loop,
   generateNaca4SliceLoop,
+  parseNaca4Code,
   type AirfoilPoint2D,
 } from './naca.ts';
 
@@ -205,19 +207,258 @@ function wingSectionAtEta(
 export interface MainWingGeometryBundle {
   wingBodyGeo: THREE.BufferGeometry;
   flapsGeo: THREE.BufferGeometry;
+  flapTracksGeo: THREE.BufferGeometry;
   aileronsGeo: THREE.BufferGeometry;
 }
 
+function computeWingControlLayout(c: AircraftConfig): {
+  etaFlapIn: number;
+  etaFlapOut: number;
+  etaMidEnd: number;
+  xiFlapHinge: number;
+} {
+  const halfSpan = Math.max(c.span_m * 0.5, 0.5);
+  const etaFlapIn = Math.min(
+    0.16,
+    Math.max(0.08, (c.fuselage_diameter_m * 0.48) / halfSpan),
+  );
+  const etaFlapOut = Math.min(
+    0.76,
+    Math.max(etaFlapIn + 0.04, c.flapSpanFraction ?? 0.5),
+  );
+  const etaMidEnd = etaFlapOut + 0.02;
+  const cf = Math.min(0.38, Math.max(0.12, c.flapChordRatio ?? 0.25));
+  const xiFlapHinge = 1.0 - cf;
+  return { etaFlapIn, etaFlapOut, etaMidEnd, xiFlapHinge };
+}
+
+interface FlapKinematics {
+  hIn: THREE.Vector3;
+  quat: THREE.Quaternion;
+  dxTrans: number;
+  dzTrans: number;
+  cf: number;
+}
+
+function computeFlapKinematics(
+  secIn: LoftSection,
+  secOut: LoftSection,
+  xiHinge: number,
+  signY: number,
+  c: AircraftConfig,
+): FlapKinematics {
+  const defDeg = c.flapDeflectionDeg ?? 0.0;
+  const { m, p, t } = parseNaca4Code(c.naca_code, c.thickness_ratio);
+  const { zCamber } = evalNaca4AtXi(xiHinge, m, p, t);
+
+  const hIn = new THREE.Vector3(
+    secIn.xLe + xiHinge * secIn.chord,
+    secIn.y,
+    secIn.z + zCamber * secIn.chord,
+  );
+  const hOut = new THREE.Vector3(
+    secOut.xLe + xiHinge * secOut.chord,
+    secOut.y,
+    secOut.z + zCamber * secOut.chord,
+  );
+
+  const axis =
+    signY > 0
+      ? hOut.clone().sub(hIn).normalize()
+      : hIn.clone().sub(hOut).normalize();
+  const thetaRad = (Math.max(0.0, defDeg) * Math.PI) / 180.0;
+  const quat = new THREE.Quaternion().setFromAxisAngle(axis, thetaRad);
+
+  const flapType = c.flapType ?? 'slotted';
+  const cf = Math.min(0.38, Math.max(0.12, c.flapChordRatio ?? 0.25));
+  const tDef = Math.min(1.0, Math.max(0.0, defDeg / 40.0));
+  const cMean = 0.5 * (secIn.chord + secOut.chord);
+
+  let dxTrans = 0.0;
+  let dzTrans = 0.0;
+  if (defDeg > 0.0) {
+    if (flapType === 'fowler') {
+      // Keep Fowler flap tucked cleanly behind/below wing cove (tight ~1.5-2.5% chord slot)
+      dxTrans = tDef * 0.052 * cMean;
+      dzTrans = -tDef * 0.038 * cMean;
+    } else if (flapType === 'slotted') {
+      dxTrans = tDef * 0.018 * cMean;
+      dzTrans = -tDef * 0.022 * cMean;
+    }
+  }
+
+  return { hIn, quat, dxTrans, dzTrans, cf };
+}
+
+function applyFlapKinematicsToPoint(
+  pt: THREE.Vector3,
+  kin: FlapKinematics,
+): THREE.Vector3 {
+  return pt
+    .clone()
+    .sub(kin.hIn)
+    .applyQuaternion(kin.quat)
+    .add(kin.hIn)
+    .add(new THREE.Vector3(kin.dxTrans, 0.0, kin.dzTrans));
+}
+
 /**
- * Build the Main Wing forward/structural body + distinct inboard slotted Flaps + outboard Ailerons.
+ * Rotate newly appended flap vertices around the 3D swept/dihedraled hinge line
+ * and apply slotted/Fowler translation when deflected.
+ */
+function transformHingedFlapVertices(
+  positions: number[],
+  startVertexIdx: number,
+  kin: FlapKinematics,
+  defDeg: number,
+): void {
+  if (defDeg <= 0.0) return;
+
+  const tmp = new THREE.Vector3();
+  const totalVerts = positions.length / 3;
+  for (let v = startVertexIdx; v < totalVerts; v++) {
+    const idx = v * 3;
+    tmp.set(
+      positions[idx] - kin.hIn.x,
+      positions[idx + 1] - kin.hIn.y,
+      positions[idx + 2] - kin.hIn.z,
+    );
+    tmp.applyQuaternion(kin.quat);
+    positions[idx] = tmp.x + kin.hIn.x + kin.dxTrans;
+    positions[idx + 1] = tmp.y + kin.hIn.y;
+    positions[idx + 2] = tmp.z + kin.hIn.z + kin.dzTrans;
+  }
+}
+
+/**
+ * Append a 3-station metallic flap track / hinge bracket anchored under the wing rear spar
+ * and extending cleanly to the deflected flap's underside.
+ */
+function appendFlapTrackBracket(
+  positions: number[],
+  indices: number[],
+  sec: LoftSection,
+  xiHinge: number,
+  kin: FlapKinematics,
+  c: AircraftConfig,
+): void {
+  const { m, p, t } = parseNaca4Code(c.naca_code, c.thickness_ratio);
+  const xiAnchor = Math.max(0.46, xiHinge - 0.14);
+  const xiCove = Math.max(0.55, xiHinge - 0.035);
+  const xiFlapMount = Math.min(0.95, xiHinge + 0.34 * kin.cf);
+
+  const lAnchor = evalNaca4AtXi(xiAnchor, m, p, t).lower;
+  const lCove = evalNaca4AtXi(xiCove, m, p, t).lower;
+  const lMount = evalNaca4AtXi(xiFlapMount, m, p, t).lower;
+
+  const p0 = new THREE.Vector3(
+    sec.xLe + lAnchor.x * sec.chord,
+    sec.y,
+    sec.z + lAnchor.z * sec.chord,
+  );
+  const p1 = new THREE.Vector3(
+    sec.xLe + lCove.x * sec.chord,
+    sec.y,
+    sec.z + lCove.z * sec.chord,
+  );
+  const p2Undef = new THREE.Vector3(
+    sec.xLe + lMount.x * sec.chord,
+    sec.y,
+    sec.z + lMount.z * sec.chord,
+  );
+  const p2 =
+    (c.flapDeflectionDeg ?? 0) > 0
+      ? applyFlapKinematicsToPoint(p2Undef, kin)
+      : p2Undef;
+
+  const defFactor = Math.min(1.0, Math.max(0.0, (c.flapDeflectionDeg ?? 0) / 30.0));
+  const halfW = Math.max(0.007, 0.0065 * sec.chord);
+
+  const stations = [
+    {
+      x: p0.x,
+      y: p0.y,
+      zTop: p0.z + 0.006 * sec.chord,
+      zBot: p0.z - 0.008 * sec.chord,
+    },
+    {
+      x: p1.x,
+      y: p1.y,
+      zTop: p1.z + 0.01 * sec.chord,
+      zBot: p1.z - (0.015 + 0.012 * defFactor) * sec.chord,
+    },
+    {
+      x: p2.x,
+      y: p2.y,
+      zTop: p2.z + 0.01 * sec.chord,
+      zBot: p2.z - 0.01 * sec.chord,
+    },
+  ];
+
+  const base = positions.length / 3;
+  for (const st of stations) {
+    positions.push(st.x, st.y - halfW, st.zTop);
+    positions.push(st.x, st.y + halfW, st.zTop);
+    positions.push(st.x, st.y + halfW, st.zBot);
+    positions.push(st.x, st.y - halfW, st.zBot);
+  }
+
+  for (let s = 0; s < 2; s++) {
+    const rA = base + s * 4;
+    const rB = base + (s + 1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const kNext = (k + 1) % 4;
+      indices.push(rA + k, rB + k, rB + kNext, rA + k, rB + kNext, rA + kNext);
+    }
+  }
+
+  // Front cap (-X) and rear cap (+X)
+  indices.push(base, base + 3, base + 2, base, base + 2, base + 1);
+  const end = base + 8;
+  indices.push(end, end + 1, end + 2, end, end + 2, end + 3);
+}
+
+/**
+ * Build the Main Wing forward/structural body + distinct animated inboard Flaps + outboard Ailerons.
  */
 export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
   const wd = wingDerived(c);
+  const { etaFlapIn, etaFlapOut, etaMidEnd, xiFlapHinge } =
+    computeWingControlLayout(c);
+
   const fullLoop = generateNaca4Loop(c.naca_code, 22, c.thickness_ratio);
-  const flapForwardLoop = generateNaca4SliceLoop(c.naca_code, 0, 0.74, 14, c.thickness_ratio, false);
-  const aileronForwardLoop = generateNaca4SliceLoop(c.naca_code, 0, 0.77, 14, c.thickness_ratio, false);
-  const flapLoop = generateNaca4SliceLoop(c.naca_code, 0.75, 1.0, 8, c.thickness_ratio, true);
-  const aileronLoop = generateNaca4SliceLoop(c.naca_code, 0.78, 1.0, 8, c.thickness_ratio, true);
+  const flapForwardLoop = generateNaca4SliceLoop(
+    c.naca_code,
+    0,
+    xiFlapHinge - 0.008,
+    14,
+    c.thickness_ratio,
+    false,
+  );
+  const aileronForwardLoop = generateNaca4SliceLoop(
+    c.naca_code,
+    0,
+    0.77,
+    14,
+    c.thickness_ratio,
+    false,
+  );
+  const flapLoop = generateNaca4SliceLoop(
+    c.naca_code,
+    xiFlapHinge,
+    1.0,
+    8,
+    c.thickness_ratio,
+    true,
+  );
+  const aileronLoop = generateNaca4SliceLoop(
+    c.naca_code,
+    0.78,
+    1.0,
+    8,
+    c.thickness_ratio,
+    true,
+  );
 
   const halfSpan = c.span_m * 0.5;
   const tipExt = Math.min(0.18, wd.c_t * 0.14);
@@ -226,48 +467,62 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
   const wingIdx: number[] = [];
   const flapPos: number[] = [];
   const flapIdx: number[] = [];
+  const trackPos: number[] = [];
+  const trackIdx: number[] = [];
   const ailPos: number[] = [];
   const ailIdx: number[] = [];
 
   for (const signY of [-1, 1]) {
-    // 1. Root full-chord bay (eta 0.00 -> 0.14)
+    // 1. Root full-chord bay (eta 0.00 -> etaFlapIn)
     appendHorizontalBay(
       wingPos,
       wingIdx,
-      [wingSectionAtEta(c, wd, 0.0, signY), wingSectionAtEta(c, wd, 0.14, signY)],
+      [
+        wingSectionAtEta(c, wd, 0.0, signY),
+        wingSectionAtEta(c, wd, etaFlapIn, signY),
+      ],
       fullLoop,
       false,
       true,
       true,
     );
 
-    // 2. Flap cutout forward wing box (eta 0.14 -> 0.52, chord 0..0.74)
+    // 2. Flap cutout forward wing box (etaFlapIn -> etaFlapOut, chord 0..xiFlapHinge)
     appendHorizontalBay(
       wingPos,
       wingIdx,
-      [wingSectionAtEta(c, wd, 0.14, signY), wingSectionAtEta(c, wd, 0.52, signY)],
+      [
+        wingSectionAtEta(c, wd, etaFlapIn, signY),
+        wingSectionAtEta(c, wd, etaFlapOut, signY),
+      ],
       flapForwardLoop,
       true,
       true,
       false,
     );
 
-    // 3. Mid-rib separator (eta 0.52 -> 0.54, full chord)
+    // 3. Mid-rib separator (etaFlapOut -> etaMidEnd, full chord)
     appendHorizontalBay(
       wingPos,
       wingIdx,
-      [wingSectionAtEta(c, wd, 0.52, signY), wingSectionAtEta(c, wd, 0.54, signY)],
+      [
+        wingSectionAtEta(c, wd, etaFlapOut, signY),
+        wingSectionAtEta(c, wd, etaMidEnd, signY),
+      ],
       fullLoop,
       true,
       true,
       true,
     );
 
-    // 4. Aileron cutout forward wing box (eta 0.54 -> 0.95, chord 0..0.77)
+    // 4. Aileron cutout forward wing box (etaMidEnd -> 0.95, chord 0..0.77)
     appendHorizontalBay(
       wingPos,
       wingIdx,
-      [wingSectionAtEta(c, wd, 0.54, signY), wingSectionAtEta(c, wd, 0.95, signY)],
+      [
+        wingSectionAtEta(c, wd, etaMidEnd, signY),
+        wingSectionAtEta(c, wd, 0.95, signY),
+      ],
       aileronForwardLoop,
       true,
       true,
@@ -293,26 +548,55 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
       true,
     );
 
-    // 6. Slotted inboard Flap (eta 0.145 -> 0.515, slightly offset downward for slotted look)
+    // 6. Animated hinged Flap (flush at 0 deg, rotated around local hinge line + tight slot/Fowler translation)
+    const flapStartVert = flapPos.length / 3;
+    const etaTrackStart = etaFlapIn + 0.003;
+    const etaTrackEnd = etaFlapOut - 0.003;
+    const flapSecIn = wingSectionAtEta(c, wd, etaTrackStart, signY);
+    const flapSecOut = wingSectionAtEta(c, wd, etaTrackEnd, signY);
     appendHorizontalBay(
       flapPos,
       flapIdx,
-      [
-        wingSectionAtEta(c, wd, 0.145, signY, -0.006),
-        wingSectionAtEta(c, wd, 0.515, signY, -0.006),
-      ],
+      [flapSecIn, flapSecOut],
       flapLoop,
       true,
       true,
       true,
     );
+    const flapKin = computeFlapKinematics(
+      flapSecIn,
+      flapSecOut,
+      xiFlapHinge,
+      signY,
+      c,
+    );
+    transformHingedFlapVertices(
+      flapPos,
+      flapStartVert,
+      flapKin,
+      c.flapDeflectionDeg ?? 0.0,
+    );
 
-    // 7. Outboard Aileron (eta 0.545 -> 0.945)
+    // 6b. Metallic flap tracks / hinge brackets (16%, 50%, 84% of flapped span)
+    for (const frac of [0.16, 0.5, 0.84]) {
+      const etaTrack = etaTrackStart + frac * (etaTrackEnd - etaTrackStart);
+      const trackSec = wingSectionAtEta(c, wd, etaTrack, signY);
+      appendFlapTrackBracket(
+        trackPos,
+        trackIdx,
+        trackSec,
+        xiFlapHinge,
+        flapKin,
+        c,
+      );
+    }
+
+    // 7. Outboard Aileron (etaMidEnd+0.005 -> 0.945)
     appendHorizontalBay(
       ailPos,
       ailIdx,
       [
-        wingSectionAtEta(c, wd, 0.545, signY),
+        wingSectionAtEta(c, wd, etaMidEnd + 0.005, signY),
         wingSectionAtEta(c, wd, 0.945, signY),
       ],
       aileronLoop,
@@ -333,6 +617,7 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
   return {
     wingBodyGeo: makeGeo(wingPos, wingIdx),
     flapsGeo: makeGeo(flapPos, flapIdx),
+    flapTracksGeo: makeGeo(trackPos, trackIdx),
     aileronsGeo: makeGeo(ailPos, ailIdx),
   };
 }
@@ -680,14 +965,27 @@ export function buildControlSurfaceSeamsGeometry(
     return [xLe + xi * ch, y, z] as const;
   };
 
+  const { etaFlapIn, etaFlapOut, etaMidEnd, xiFlapHinge } =
+    computeWingControlLayout(c);
+
   for (const signY of [-1, 1]) {
-    // Flap hinge groove (xi = 0.745, eta = 0.14..0.52)
-    const [fx0, fy0, fz0] = wingPt(0.145, signY, 0.745, 0.036);
-    const [fx1, fy1, fz1] = wingPt(0.515, signY, 0.745, 0.036);
+    // Flap hinge groove (xi = xiFlapHinge - 0.005, eta = etaFlapIn..etaFlapOut)
+    const [fx0, fy0, fz0] = wingPt(
+      etaFlapIn + 0.003,
+      signY,
+      xiFlapHinge - 0.005,
+      0.036,
+    );
+    const [fx1, fy1, fz1] = wingPt(
+      etaFlapOut - 0.003,
+      signY,
+      xiFlapHinge - 0.005,
+      0.036,
+    );
     pushSeg(fx0, fy0, fz0, fx1, fy1, fz1);
 
-    // Aileron hinge groove (xi = 0.775, eta = 0.54..0.95)
-    const [ax0, ay0, az0] = wingPt(0.545, signY, 0.775, 0.033);
+    // Aileron hinge groove (xi = 0.775, eta = etaMidEnd..0.95)
+    const [ax0, ay0, az0] = wingPt(etaMidEnd + 0.005, signY, 0.775, 0.033);
     const [ax1, ay1, az1] = wingPt(0.945, signY, 0.775, 0.033);
     pushSeg(ax0, ay0, az0, ax1, ay1, az1);
   }

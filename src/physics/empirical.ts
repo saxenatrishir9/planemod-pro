@@ -485,6 +485,162 @@ export function stallSpeed(
   return Math.sqrt((2.0 * weight_n) / (rho * area_m2 * cl_max_3d));
 }
 
+export interface FieldPerformanceMetrics {
+  takeoffGroundRollM: number | null;
+  takeoffDistance50ftM: number | null;
+  landingGroundRollM: number;
+  landingDistance50ftM: number;
+}
+
+const OBSTACLE_50FT_M = 15.24;
+const MU_ROLL_DRY = 0.04;
+const MU_BRAKE_DRY = 0.4;
+const APPROACH_GLIDE_RAD = 3.0 * DEG_TO_RAD;
+
+/**
+ * Compute paved dry-runway Takeoff & Landing ground roll and 50 ft obstacle distances [m].
+ * Returns null for takeoff metrics on unpowered gliders or when net thrust/climb is non-positive.
+ */
+export function computeFieldPerformance(
+  c: AircraftConfig,
+  atm: AtmosphereState,
+  wd: WingDerivedGeometry,
+  weights: WeightBreakdown,
+): FieldPerformanceMetrics {
+  const propulsionType: PropulsionType = c.propulsionType ?? 'fixed_pitch';
+  const propDesignCruiseMs = c.propDesignCruiseMs ?? V_CRUISE_REF_MS;
+  const deltaClMax = flapDeltaClMax(c, wd);
+  const clMax3d = effectiveClMax3d(c, wd);
+  const vStall = stallSpeed(
+    weights.weight_n,
+    atm.rho,
+    c.area_m2,
+    c.cl_max_section,
+    wd.sweep_rad,
+    deltaClMax,
+  );
+
+  const kFree = 1.0 / (Math.PI * Math.max(wd.ar, 0.5) * 0.8);
+  const kGround = 0.85 * kFree;
+
+  // --- Takeoff ---
+  let takeoffGroundRollM: number | null = null;
+  let takeoffDistance50ftM: number | null = null;
+
+  if (propulsionType !== 'glider') {
+    const vLof = 1.15 * vStall;
+    const vAvgTo = 0.7 * vLof;
+    const vClimb = 1.2 * vStall;
+
+    const qAvg = 0.5 * atm.rho * vAvgTo * vAvgTo;
+    const clGr = Math.min(0.6 * clMax3d, 0.35 + 0.55 * deltaClMax);
+    const cd0Avg = parasiteDragCd0(c, wd, atm, vAvgTo);
+    const cdGr = cd0Avg + kGround * clGr * clGr;
+    const liftAvg = qAvg * c.area_m2 * clGr;
+    const dragAvg = qAvg * c.area_m2 * cdGr;
+    const rollResAvg = MU_ROLL_DRY * Math.max(0.0, weights.weight_n - liftAvg);
+
+    const pAvailAvg = propPowerAvailable(
+      c.max_power_sl_w,
+      c.prop_efficiency,
+      atm.rho,
+      vAvgTo,
+      propulsionType,
+      propDesignCruiseMs,
+    ).p_avail_w;
+    const thrustAvg = vAvgTo > 0.0 ? pAvailAvg / vAvgTo : 0.0;
+    const fNet = thrustAvg - dragAvg - rollResAvg;
+
+    if (Number.isFinite(fNet) && fNet > 0.0) {
+      const qClimb = 0.5 * atm.rho * vClimb * vClimb;
+      const clClimb = weights.weight_n / Math.max(qClimb * c.area_m2, 1e-6);
+      const cd0Climb = parasiteDragCd0(c, wd, atm, vClimb);
+      const cdClimb = cd0Climb + kFree * clClimb * clClimb;
+      const dragClimb = qClimb * c.area_m2 * cdClimb;
+      const pAvailClimb = propPowerAvailable(
+        c.max_power_sl_w,
+        c.prop_efficiency,
+        atm.rho,
+        vClimb,
+        propulsionType,
+        propDesignCruiseMs,
+      ).p_avail_w;
+      const thrustClimb = vClimb > 0.0 ? pAvailClimb / vClimb : 0.0;
+      const sinGamma = (thrustClimb - dragClimb) / weights.weight_n;
+
+      if (Number.isFinite(sinGamma) && sinGamma > 0.005) {
+        const sGround =
+          (weights.weight_n * vLof * vLof) / (2.0 * G0 * fNet);
+        const sinGammaClamped = Math.min(0.95, sinGamma);
+        const gamma = Math.asin(sinGammaClamped);
+        const cosGamma = Math.cos(gamma);
+
+        // Rotation allowance (1.5 s) + circular transition arc (n = 1.15) + climbout to 50 ft
+        const sRot = 1.5 * vLof;
+        const rTrans = (vLof * vLof) / (0.15 * G0);
+        const hTrans = rTrans * (1.0 - cosGamma);
+
+        let sTrans: number;
+        let sClimb: number;
+        if (hTrans >= OBSTACLE_50FT_M) {
+          sTrans = Math.sqrt(
+            Math.max(
+              0.0,
+              rTrans * rTrans -
+                (rTrans - OBSTACLE_50FT_M) * (rTrans - OBSTACLE_50FT_M),
+            ),
+          );
+          sClimb = 0.0;
+        } else {
+          sTrans = rTrans * sinGammaClamped;
+          sClimb = (OBSTACLE_50FT_M - hTrans) / Math.tan(gamma);
+        }
+
+        const sTotal = sGround + sRot + sTrans + sClimb;
+        if (Number.isFinite(sGround) && Number.isFinite(sTotal)) {
+          takeoffGroundRollM = sGround;
+          takeoffDistance50ftM = sTotal;
+        }
+      }
+    }
+  }
+
+  // --- Landing ---
+  const vFlare = 1.15 * vStall;
+  const vTd = vFlare;
+  const vAvgLdg = 0.7 * vTd;
+
+  // 3 deg approach from 50 ft + circular flare arc (n = 1.25)
+  const rFlare = (vFlare * vFlare) / (0.25 * G0);
+  const hFlare = rFlare * (1.0 - Math.cos(APPROACH_GLIDE_RAD));
+  const sApp =
+    Math.max(0.0, OBSTACLE_50FT_M - hFlare) / Math.tan(APPROACH_GLIDE_RAD);
+  const sFlare = rFlare * Math.sin(APPROACH_GLIDE_RAD);
+
+  const qAvgLdg = 0.5 * atm.rho * vAvgLdg * vAvgLdg;
+  const clGrLdg = Math.min(0.5 * clMax3d, 0.3 + 0.4 * deltaClMax);
+  const cd0Ldg = parasiteDragCd0(c, wd, atm, vAvgLdg);
+  const cdLdg = cd0Ldg + kGround * clGrLdg * clGrLdg;
+  const liftAvgLdg = qAvgLdg * c.area_m2 * clGrLdg;
+  const dragAvgLdg = qAvgLdg * c.area_m2 * cdLdg;
+  const brakeAvg =
+    MU_BRAKE_DRY * Math.max(0.0, weights.weight_n - liftAvgLdg);
+  const decelForce = Math.max(1.0, brakeAvg + dragAvgLdg);
+
+  // 2.0 s touchdown-to-full-braking free roll + constant-deceleration braking roll
+  const sFreeRoll = 2.0 * vTd;
+  const sBrake = (weights.weight_n * vTd * vTd) / (2.0 * G0 * decelForce);
+  const landingGroundRollM = sFreeRoll + sBrake;
+  const landingDistance50ftM = sApp + sFlare + landingGroundRollM;
+
+  return {
+    takeoffGroundRollM,
+    takeoffDistance50ftM,
+    landingGroundRollM,
+    landingDistance50ftM,
+  };
+}
+
 export interface PerformanceMetrics {
   p_shaft_w: number;
   p_avail_w: number;
