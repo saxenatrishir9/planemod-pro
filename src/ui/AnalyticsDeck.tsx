@@ -154,22 +154,22 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
         y: powerPoints.map((p) => toDisplay(p.p_req_w, 'power', unitSystem)),
         type: 'scatter' as const,
         mode: 'lines' as const,
-        name: 'P_req',
+        name: 'P_req (1g)',
         line: { color: '#38bdf8', width: 2 },
-        hovertemplate: `V: %{x:.1f} ${speedUnit}<br>P_req: %{y:.1f} ${powerUnit}<extra></extra>`,
+        hovertemplate: `V: %{x:.1f} ${speedUnit}<br>P_req (1g): %{y:.1f} ${powerUnit}<extra></extra>`,
       },
       {
         x: [toDisplay(flight.airspeed_ms, 'airspeed', unitSystem)],
         y: [toDisplay(output.p_req_w, 'power', unitSystem)],
         type: 'scatter' as const,
         mode: 'markers' as const,
-        name: 'Current V',
+        name: 'Current V (fixed α)',
         marker: {
           color: '#f59e0b',
           size: 8,
           line: { color: '#ffffff', width: 1.5 },
         },
-        hovertemplate: `Now: %{x:.1f} ${speedUnit}, %{y:.1f} ${powerUnit}<extra></extra>`,
+        hovertemplate: `Now (fixed α): %{x:.1f} ${speedUnit}, %{y:.1f} ${powerUnit}<extra></extra>`,
       },
     ];
   }, [

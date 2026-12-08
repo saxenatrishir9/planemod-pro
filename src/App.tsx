@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { AIRCRAFT_PRESETS } from './physics/presets.ts';
+import { PRESET_IDS, type PresetId } from './physics/types.ts';
 import { AircraftScene } from './scene/AircraftScene.tsx';
 import { useAircraftStore } from './store/useAircraftStore.ts';
 import { AlertBadges } from './ui/AlertBadges.tsx';
@@ -19,6 +21,7 @@ export function App() {
   const flight = useAircraftStore((s) => s.flight);
   const unitSystem = useAircraftStore((s) => s.unitSystem);
   const setUnitSystem = useAircraftStore((s) => s.setUnitSystem);
+  const applyPreset = useAircraftStore((s) => s.applyPreset);
 
   useEffect(() => {
     return () => {
@@ -54,14 +57,26 @@ export function App() {
     <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-[#090d16] text-slate-100 lg:h-screen lg:overflow-hidden">
       {/* Compact Top Navigation Bar */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2 lg:h-11 lg:flex-nowrap lg:px-4 lg:py-0">
-        {/* Left: Brand Title */}
+        {/* Left: Brand Title + Fleet Preset Switcher */}
         <div className="order-1 flex items-center gap-2">
           <h1 className="text-xs font-semibold tracking-tight text-white sm:text-sm">
             PlaneMod Pro
           </h1>
-          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/30">
-            C172S
-          </span>
+          <select
+            aria-label="Aircraft Fleet Preset"
+            value={config.presetId}
+            onChange={(e) => applyPreset(e.target.value as PresetId)}
+            className="cursor-pointer rounded border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200 outline-none transition hover:border-sky-400/60 focus:border-sky-400"
+          >
+            {PRESET_IDS.map((id) => {
+              const p = AIRCRAFT_PRESETS[id];
+              return (
+                <option key={id} value={id} className="bg-slate-900 text-slate-100">
+                  {p.shortName} · {p.propulsionTag}
+                </option>
+              );
+            })}
+          </select>
         </div>
 
         {/* Center: View Switcher Pills */}

@@ -8,6 +8,7 @@ import {
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import type { PresetId } from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { useIsTouchDevice } from '../ui/useDeviceFlags.ts';
 import {
@@ -30,36 +31,56 @@ import {
   buildMainWingBundle,
   buildSubtleWingPylonGeometry,
   buildVTailBundle,
+  buildWingRootFilletGeometry,
+  getWingTipNavLightPos,
 } from './wingGeometry.ts';
 
 function PropellerAssembly({
   anchors,
   spinEnabled,
+  propBlades,
+  tipRadius,
+  scimitar,
+  spinnerColor,
+  spinnerMetalness,
+  bladeColor,
+  tipColor,
 }: {
   anchors: FuselageAnchors;
   spinEnabled: boolean;
+  propBlades: number;
+  tipRadius: number;
+  scimitar: boolean;
+  spinnerColor: string;
+  spinnerMetalness: number;
+  bladeColor: string;
+  tipColor: string;
 }) {
   const rotorRef = useRef<THREE.Group>(null);
-  const { spinnerPos, spinnerRadius, spinnerLength, propHubX } = anchors;
+  const { spinnerPos, spinnerRadius, spinnerLength, spinnerExponent, propHubX } =
+    anchors;
 
   const spinnerGeo = useMemo(
-    () => buildSpinnerGeometry(spinnerRadius, spinnerLength),
-    [spinnerRadius, spinnerLength],
+    () => buildSpinnerGeometry(spinnerRadius, spinnerLength, spinnerExponent),
+    [spinnerRadius, spinnerLength, spinnerExponent],
   );
-  const bladeGeo = useMemo(() => buildPropBladeGeometry(0.88), []);
+  const bladeGeo = useMemo(
+    () => buildPropBladeGeometry(tipRadius, scimitar),
+    [tipRadius, scimitar],
+  );
   const bladeMaterials = useMemo(() => {
     const black = new THREE.MeshStandardMaterial({
-      color: '#111827',
+      color: bladeColor,
       metalness: 0.35,
       roughness: 0.38,
     });
     const whiteTip = new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
+      color: tipColor,
       metalness: 0.15,
       roughness: 0.25,
     });
     return [black, whiteTip];
-  }, []);
+  }, [bladeColor, tipColor]);
 
   useEffect(() => () => spinnerGeo.dispose(), [spinnerGeo]);
   useEffect(() => () => bladeGeo.dispose(), [bladeGeo]);
@@ -78,16 +99,25 @@ function PropellerAssembly({
   });
 
   const relHubX = propHubX - spinnerPos[0];
+  const bladeAngles = useMemo(
+    () =>
+      Array.from({ length: propBlades }, (_, i) => (2 * Math.PI * i) / propBlades),
+    [propBlades],
+  );
 
   return (
     <group position={spinnerPos}>
-      {/* Polished chrome metallic spinner recessed 3 cm inside front cowling */}
+      {/* Spinner recessed inside front cowling */}
       <mesh geometry={spinnerGeo} castShadow>
-        <meshStandardMaterial color="#e2e8f0" metalness={0.88} roughness={0.14} />
+        <meshStandardMaterial
+          color={spinnerColor}
+          metalness={spinnerMetalness}
+          roughness={0.16}
+        />
       </mesh>
 
       <mesh position={[relHubX, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.89, 0.89, 0.012, 36]} />
+        <cylinderGeometry args={[tipRadius + 0.01, tipRadius + 0.01, 0.012, 36]} />
         <meshStandardMaterial
           color="#cbd5e1"
           transparent
@@ -98,13 +128,15 @@ function PropellerAssembly({
       </mesh>
 
       <group ref={rotorRef} position={[relHubX, 0, 0]}>
-        <mesh geometry={bladeGeo} material={bladeMaterials} castShadow />
-        <mesh
-          geometry={bladeGeo}
-          material={bladeMaterials}
-          rotation={[Math.PI, 0, 0]}
-          castShadow
-        />
+        {bladeAngles.map((ang) => (
+          <mesh
+            key={ang}
+            geometry={bladeGeo}
+            material={bladeMaterials}
+            rotation={[ang, 0, 0]}
+            castShadow
+          />
+        ))}
       </group>
     </group>
   );
@@ -264,13 +296,304 @@ function TricycleLandingGear({ anchors }: { anchors: FuselageAnchors }) {
   );
 }
 
+function Sr22FairedGear({ anchors }: { anchors: FuselageAnchors }) {
+  const {
+    noseGearTopPos,
+    noseWheelCenterPos,
+    mainGearTopLeftPos,
+    mainGearTopRightPos,
+    mainWheelLeftCenterPos,
+    mainWheelRightCenterPos,
+    mainWheelRadius,
+    noseWheelRadius,
+  } = anchors;
+
+  const { leftMainStrut, rightMainStrut, noseStrut } = useMemo(
+    () => ({
+      leftMainStrut: buildStrutGeometry(
+        mainGearTopLeftPos,
+        [
+          mainWheelLeftCenterPos[0],
+          mainWheelLeftCenterPos[1],
+          mainWheelLeftCenterPos[2] + 0.04,
+        ],
+        0.036,
+        0.028,
+        1.75,
+      ),
+      rightMainStrut: buildStrutGeometry(
+        mainGearTopRightPos,
+        [
+          mainWheelRightCenterPos[0],
+          mainWheelRightCenterPos[1],
+          mainWheelRightCenterPos[2] + 0.04,
+        ],
+        0.036,
+        0.028,
+        1.75,
+      ),
+      noseStrut: buildStrutGeometry(
+        noseGearTopPos,
+        [
+          noseWheelCenterPos[0],
+          noseWheelCenterPos[1],
+          noseWheelCenterPos[2] + 0.06,
+        ],
+        0.028,
+        0.024,
+        1.3,
+      ),
+    }),
+    [
+      mainGearTopLeftPos,
+      mainGearTopRightPos,
+      mainWheelLeftCenterPos,
+      mainWheelRightCenterPos,
+      noseGearTopPos,
+      noseWheelCenterPos,
+    ],
+  );
+
+  useEffect(
+    () => () => {
+      leftMainStrut.dispose();
+      rightMainStrut.dispose();
+      noseStrut.dispose();
+    },
+    [leftMainStrut, rightMainStrut, noseStrut],
+  );
+
+  const mainWheels: Array<{ side: -1 | 1; center: [number, number, number] }> = [
+    { side: -1, center: mainWheelLeftCenterPos },
+    { side: 1, center: mainWheelRightCenterPos },
+  ];
+
+  return (
+    <group>
+      <mesh geometry={leftMainStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.25} />
+      </mesh>
+      <mesh geometry={rightMainStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.25} />
+      </mesh>
+      <mesh geometry={noseStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.18} roughness={0.26} />
+      </mesh>
+
+      {/* Main teardrop fiberglass wheel pants */}
+      {mainWheels.map(({ side, center }) => (
+        <group key={side} position={center}>
+          <mesh position={[0.04, 0, 0.03]} scale={[2.45, 0.72, 1.0]} castShadow>
+            <sphereGeometry args={[mainWheelRadius * 0.96, 20, 14]} />
+            <meshStandardMaterial color="#f1f5f9" metalness={0.14} roughness={0.22} />
+          </mesh>
+          <mesh position={[0.05, 0, 0.045]} scale={[2.1, 0.75, 0.22]}>
+            <sphereGeometry args={[mainWheelRadius * 0.96, 16, 10]} />
+            <meshStandardMaterial color="#1d4ed8" metalness={0.32} roughness={0.24} />
+          </mesh>
+          <mesh castShadow>
+            <cylinderGeometry
+              args={[mainWheelRadius, mainWheelRadius, 0.09, 20]}
+            />
+            <meshStandardMaterial color="#111827" roughness={0.85} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Nose teardrop wheel pant */}
+      <group position={noseWheelCenterPos}>
+        <mesh position={[0.03, 0, 0.025]} scale={[2.35, 0.72, 1.0]} castShadow>
+          <sphereGeometry args={[noseWheelRadius * 0.96, 18, 12]} />
+          <meshStandardMaterial color="#f1f5f9" metalness={0.14} roughness={0.22} />
+        </mesh>
+        <mesh castShadow>
+          <cylinderGeometry
+            args={[noseWheelRadius, noseWheelRadius, 0.075, 18]}
+          />
+          <meshStandardMaterial color="#111827" roughness={0.85} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function Ask21MonowheelGear({ anchors }: { anchors: FuselageAnchors }) {
+  const {
+    noseWheelCenterPos,
+    mainWheelLeftCenterPos,
+    tailWheelPos,
+    mainWheelRadius,
+    noseWheelRadius,
+  } = anchors;
+
+  return (
+    <group>
+      {/* Tiny fixed nose wheel tucked under front cockpit belly */}
+      <group position={noseWheelCenterPos}>
+        <mesh position={[0, 0, 0.03]} scale={[1.7, 0.85, 0.85]}>
+          <sphereGeometry args={[noseWheelRadius * 0.85, 14, 10]} />
+          <meshStandardMaterial color="#ffffff" metalness={0.1} roughness={0.24} />
+        </mesh>
+        <mesh castShadow>
+          <cylinderGeometry
+            args={[noseWheelRadius, noseWheelRadius, 0.055, 18]}
+          />
+          <meshStandardMaterial color="#111827" roughness={0.86} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.034, 0.034, 0.06, 12]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.65} roughness={0.3} />
+        </mesh>
+      </group>
+
+      {/* Single central main monowheel half-recessed into sleek belly fairing */}
+      <group position={mainWheelLeftCenterPos}>
+        <mesh position={[0.02, 0, 0.075]} scale={[2.3, 0.82, 0.95]} castShadow>
+          <sphereGeometry args={[mainWheelRadius * 0.95, 20, 14]} />
+          <meshStandardMaterial color="#ffffff" metalness={0.1} roughness={0.22} />
+        </mesh>
+        <mesh castShadow>
+          <cylinderGeometry
+            args={[mainWheelRadius, mainWheelRadius, 0.09, 22]}
+          />
+          <meshStandardMaterial color="#111827" roughness={0.86} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.072, 0.072, 0.096, 16]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.65} roughness={0.3} />
+        </mesh>
+      </group>
+
+      {/* Tiny tail wheel tucked beneath tailboom / rudder base */}
+      <group position={tailWheelPos}>
+        <mesh position={[0, 0, 0.025]} scale={[1.8, 0.75, 0.9]}>
+          <sphereGeometry args={[0.046, 12, 10]} />
+          <meshStandardMaterial color="#ffffff" metalness={0.1} roughness={0.24} />
+        </mesh>
+        <mesh castShadow>
+          <cylinderGeometry args={[0.046, 0.046, 0.036, 16]} />
+          <meshStandardMaterial color="#111827" roughness={0.86} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function VelisBareGear({ anchors }: { anchors: FuselageAnchors }) {
+  const {
+    noseGearTopPos,
+    noseWheelCenterPos,
+    mainGearTopLeftPos,
+    mainGearTopRightPos,
+    mainWheelLeftCenterPos,
+    mainWheelRightCenterPos,
+    mainWheelRadius,
+    noseWheelRadius,
+  } = anchors;
+
+  const { leftMainStrut, rightMainStrut, noseStrut } = useMemo(
+    () => ({
+      leftMainStrut: buildStrutGeometry(
+        mainGearTopLeftPos,
+        mainWheelLeftCenterPos,
+        0.026,
+        0.018,
+        1.65,
+      ),
+      rightMainStrut: buildStrutGeometry(
+        mainGearTopRightPos,
+        mainWheelRightCenterPos,
+        0.026,
+        0.018,
+        1.65,
+      ),
+      noseStrut: buildStrutGeometry(
+        noseGearTopPos,
+        [
+          noseWheelCenterPos[0],
+          noseWheelCenterPos[1],
+          noseWheelCenterPos[2] + 0.08,
+        ],
+        0.022,
+        0.018,
+        1.1,
+      ),
+    }),
+    [
+      mainGearTopLeftPos,
+      mainGearTopRightPos,
+      mainWheelLeftCenterPos,
+      mainWheelRightCenterPos,
+      noseGearTopPos,
+      noseWheelCenterPos,
+    ],
+  );
+
+  useEffect(
+    () => () => {
+      leftMainStrut.dispose();
+      rightMainStrut.dispose();
+      noseStrut.dispose();
+    },
+    [leftMainStrut, rightMainStrut, noseStrut],
+  );
+
+  return (
+    <group>
+      <mesh geometry={leftMainStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.18} roughness={0.26} />
+      </mesh>
+      <mesh geometry={rightMainStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.18} roughness={0.26} />
+      </mesh>
+      <mesh geometry={noseStrut} castShadow>
+        <meshStandardMaterial color="#cbd5e1" metalness={0.55} roughness={0.28} />
+      </mesh>
+
+      {[mainWheelLeftCenterPos, mainWheelRightCenterPos].map((wheel, idx) => (
+        <group key={idx} position={wheel}>
+          <mesh castShadow>
+            <cylinderGeometry
+              args={[mainWheelRadius, mainWheelRadius, 0.085, 20]}
+            />
+            <meshStandardMaterial color="#111827" roughness={0.85} />
+          </mesh>
+          <mesh>
+            <cylinderGeometry args={[0.074, 0.074, 0.092, 16]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.72} roughness={0.28} />
+          </mesh>
+        </group>
+      ))}
+
+      <group position={noseWheelCenterPos}>
+        <mesh position={[0, 0, 0.05]}>
+          <boxGeometry args={[0.032, 0.11, 0.024]} />
+          <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.35} />
+        </mesh>
+        <mesh castShadow>
+          <cylinderGeometry
+            args={[noseWheelRadius, noseWheelRadius, 0.072, 18]}
+          />
+          <meshStandardMaterial color="#111827" roughness={0.85} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.06, 0.06, 0.08, 14]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.72} roughness={0.28} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 function TelemetryMarker({
   x,
   zCenterline,
+  zFloor = Z_FLOOR,
   color,
 }: {
   x: number;
   zCenterline: number;
+  zFloor?: number;
   color: string;
 }) {
   return (
@@ -292,7 +615,7 @@ function TelemetryMarker({
       <Line
         points={[
           [x, 0, zCenterline],
-          [x, 0, Z_FLOOR],
+          [x, 0, zFloor],
         ]}
         color={color}
         lineWidth={1.6}
@@ -302,7 +625,7 @@ function TelemetryMarker({
         transparent
         opacity={0.9}
       />
-      <mesh position={[x, 0, Z_FLOOR + 0.005]} renderOrder={10}>
+      <mesh position={[x, 0, zFloor + 0.005]} renderOrder={10}>
         <ringGeometry args={[0.09, 0.135, 24]} />
         <meshBasicMaterial
           color={color}
@@ -321,10 +644,50 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   const showCgNp = useAircraftStore((s) => s.showCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
 
-  const { wingBodyGeo, flapsGeo, flapTracksGeo, aileronsGeo } = useMemo(
-    () => buildMainWingBundle(config),
+  const presetId: PresetId = config.presetId ?? 'c172s';
+
+  const { wingBodyGeo, wingTipAccentGeo, flapsGeo, flapTracksGeo, aileronsGeo } =
+    useMemo(
+      () => buildMainWingBundle(config),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [
+        config.presetId,
+        config.wingMount,
+        config.span_m,
+        config.area_m2,
+        config.taper_ratio,
+        config.sweep_qc_deg,
+        config.dihedral_deg,
+        config.naca_code,
+        config.thickness_ratio,
+        config.x_le_root_m,
+        config.fuselage_diameter_m,
+        config.flapType,
+        config.flapDeflectionDeg,
+        config.flapSpanFraction,
+        config.flapChordRatio,
+      ],
+    );
+
+  const pylonGeo = useMemo(
+    () => buildSubtleWingPylonGeometry(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.wingMount,
+      config.span_m,
+      config.area_m2,
+      config.taper_ratio,
+      config.x_le_root_m,
+      config.fuselage_length_m,
+    ],
+  );
+
+  const rootFilletGeo = useMemo(
+    () => buildWingRootFilletGeometry(config),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      config.presetId,
+      config.wingMount,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -334,22 +697,6 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       config.thickness_ratio,
       config.x_le_root_m,
       config.fuselage_diameter_m,
-      config.flapType,
-      config.flapDeflectionDeg,
-      config.flapSpanFraction,
-      config.flapChordRatio,
-    ],
-  );
-
-  const pylonGeo = useMemo(
-    () => buildSubtleWingPylonGeometry(config),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      config.span_m,
-      config.area_m2,
-      config.taper_ratio,
-      config.x_le_root_m,
-      config.fuselage_length_m,
     ],
   );
 
@@ -357,6 +704,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     () => buildHTailBundle(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.tailConfig,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -366,13 +714,17 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       config.h_span_m,
       config.h_arm_m,
       config.h_tc_ratio,
+      config.v_area_m2,
+      config.v_span_m,
     ],
   );
 
-  const { vFinGeo, rudderGeo } = useMemo(
+  const { vFinGeo, rudderGeo, rudderAccentGeo, ventralFinGeo } = useMemo(
     () => buildVTailBundle(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.presetId,
+      config.tailConfig,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -391,6 +743,9 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     () => buildControlSurfaceSeamsGeometry(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.presetId,
+      config.wingMount,
+      config.tailConfig,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -412,6 +767,8 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     () => buildFuselageGeometry(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.presetId,
+      config.tailConfig,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -429,6 +786,9 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
 
   const { leftStrutGeo, rightStrutGeo } = useMemo(() => {
     const endpoints = getWingStrutEndpoints(config);
+    if (!endpoints) {
+      return { leftStrutGeo: null, rightStrutGeo: null };
+    }
     return {
       leftStrutGeo: buildStrutGeometry(
         endpoints.left[0],
@@ -447,6 +807,8 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    config.presetId,
+    config.wingMount,
     config.span_m,
     config.area_m2,
     config.taper_ratio,
@@ -460,8 +822,40 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   ]);
 
   const fuselageMaterials = useMemo(() => {
+    const palettes = {
+      c172s: {
+        base: '#f8fafc',
+        primary: '#173257',
+        secondary: '#dc2626',
+        tertiary: '#0284c7',
+        intake: '#090d16',
+      },
+      sr22: {
+        base: '#f1f5f9',
+        primary: '#1d4ed8',
+        secondary: '#1e293b',
+        tertiary: '#94a3b8',
+        intake: '#090d16',
+      },
+      ask21: {
+        base: '#ffffff',
+        primary: '#ea580c',
+        secondary: '#ea580c',
+        tertiary: '#334155',
+        intake: '#ffffff',
+      },
+      velis_electro: {
+        base: '#ffffff',
+        primary: '#0284c7',
+        secondary: '#10b981',
+        tertiary: '#06b6d4',
+        intake: '#0f172a',
+      },
+    } as const;
+    const pal = palettes[presetId] ?? palettes.c172s;
+
     const whitePaint = new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
+      color: pal.base,
       metalness: 0.12,
       roughness: 0.24,
     });
@@ -473,43 +867,54 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    const navyStripe = new THREE.MeshStandardMaterial({
-      color: '#173257',
-      metalness: 0.36,
+    const primaryStripe = new THREE.MeshStandardMaterial({
+      color: pal.primary,
+      metalness: 0.34,
       roughness: 0.24,
     });
-    const redStripe = new THREE.MeshStandardMaterial({
-      color: '#dc2626',
+    const secondaryStripe = new THREE.MeshStandardMaterial({
+      color: pal.secondary,
       metalness: 0.22,
       roughness: 0.26,
     });
-    const skyStripe = new THREE.MeshStandardMaterial({
-      color: '#0284c7',
+    const tertiaryStripe = new THREE.MeshStandardMaterial({
+      color: pal.tertiary,
       metalness: 0.28,
       roughness: 0.24,
     });
     const intakeRecess = new THREE.MeshStandardMaterial({
-      color: '#090d16',
+      color: pal.intake,
       metalness: 0.18,
       roughness: 0.85,
     });
-    return [whitePaint, glass, navyStripe, redStripe, skyStripe, intakeRecess];
-  }, []);
+    return [
+      whitePaint,
+      glass,
+      primaryStripe,
+      secondaryStripe,
+      tertiaryStripe,
+      intakeRecess,
+    ];
+  }, [presetId]);
 
   useEffect(() => () => wingBodyGeo.dispose(), [wingBodyGeo]);
+  useEffect(() => () => wingTipAccentGeo?.dispose(), [wingTipAccentGeo]);
   useEffect(() => () => flapsGeo.dispose(), [flapsGeo]);
   useEffect(() => () => flapTracksGeo.dispose(), [flapTracksGeo]);
   useEffect(() => () => aileronsGeo.dispose(), [aileronsGeo]);
   useEffect(() => () => pylonGeo?.dispose(), [pylonGeo]);
+  useEffect(() => () => rootFilletGeo?.dispose(), [rootFilletGeo]);
   useEffect(() => () => hStabGeo.dispose(), [hStabGeo]);
   useEffect(() => () => elevatorsGeo.dispose(), [elevatorsGeo]);
   useEffect(() => () => trimTabGeo.dispose(), [trimTabGeo]);
   useEffect(() => () => vFinGeo.dispose(), [vFinGeo]);
   useEffect(() => () => rudderGeo.dispose(), [rudderGeo]);
+  useEffect(() => () => rudderAccentGeo?.dispose(), [rudderAccentGeo]);
+  useEffect(() => () => ventralFinGeo?.dispose(), [ventralFinGeo]);
   useEffect(() => () => seamsGeo.dispose(), [seamsGeo]);
   useEffect(() => () => fuselageGeo.dispose(), [fuselageGeo]);
-  useEffect(() => () => leftStrutGeo.dispose(), [leftStrutGeo]);
-  useEffect(() => () => rightStrutGeo.dispose(), [rightStrutGeo]);
+  useEffect(() => () => leftStrutGeo?.dispose(), [leftStrutGeo]);
+  useEffect(() => () => rightStrutGeo?.dispose(), [rightStrutGeo]);
   useEffect(
     () => () => {
       for (const m of fuselageMaterials) m.dispose();
@@ -521,6 +926,9 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     () => getFuselageAnchors(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      config.presetId,
+      config.wingMount,
+      config.tailConfig,
       config.span_m,
       config.area_m2,
       config.taper_ratio,
@@ -536,15 +944,10 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     ],
   );
   const zCenterline = -0.6;
+  const zGroupDropY = Z_FLOOR - anchors.zLocalFloor;
 
   // Wingtip navigation light lenses & underwing pitot probe anchored to exact NACA wing surface
-  const [xNavTip, yNavTipStarboard, zNavTip] = evalWingSurfacePoint(
-    config,
-    1.0,
-    0.14,
-    'camber',
-    1,
-  );
+  const [xNavTip, yNavTipStarboard, zNavTip] = getWingTipNavLightPos(config, 1);
   const [pitotX, pitotY, pitotZ] = evalWingSurfacePoint(
     config,
     0.38,
@@ -557,12 +960,63 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     Math.max(0.5, config.fuselage_diameter_m / 1.15),
   );
 
+  const propBlades =
+    config.propulsionType === 'glider'
+      ? 0
+      : presetId === 'sr22' || presetId === 'velis_electro'
+        ? 3
+        : 2;
+  const propSpec =
+    presetId === 'sr22'
+      ? {
+          tipRadius: 0.94,
+          scimitar: true,
+          spinnerColor: '#cbd5e1',
+          spinnerMetalness: 0.9,
+          bladeColor: '#18181b',
+          tipColor: '#e2e8f0',
+        }
+      : presetId === 'velis_electro'
+        ? {
+            tipRadius: 0.82,
+            scimitar: true,
+            spinnerColor: '#f8fafc',
+            spinnerMetalness: 0.18,
+            bladeColor: '#1e293b',
+            tipColor: '#10b981',
+          }
+        : {
+            tipRadius: presetId === 'ask21' ? 0.72 : 0.88,
+            scimitar: false,
+            spinnerColor: '#e2e8f0',
+            spinnerMetalness: 0.88,
+            bladeColor: '#111827',
+            tipColor: '#f8fafc',
+          };
+
+  const accentHex =
+    presetId === 'ask21'
+      ? '#ea580c'
+      : presetId === 'velis_electro'
+        ? '#0284c7'
+        : '#e2e8f0';
+
   return (
-    <group position={[-3.3, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      {/* Main Wing structural body + distinct animated flaps & ailerons */}
+    <group position={[-3.3, zGroupDropY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Main Wing structural body + preset wingtip accents + root fillets */}
       <mesh geometry={wingBodyGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#f8fafc" metalness={0.12} roughness={0.25} />
       </mesh>
+      {wingTipAccentGeo && (
+        <mesh geometry={wingTipAccentGeo} castShadow receiveShadow>
+          <meshStandardMaterial color={accentHex} metalness={0.16} roughness={0.24} />
+        </mesh>
+      )}
+      {rootFilletGeo && (
+        <mesh geometry={rootFilletGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#f1f5f9" metalness={0.12} roughness={0.24} />
+        </mesh>
+      )}
       <mesh geometry={flapsGeo} castShadow receiveShadow>
         <meshStandardMaterial
           color={config.flapDeflectionDeg > 0 ? '#cbd5e1' : '#e2e8f0'}
@@ -595,20 +1049,30 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         <meshStandardMaterial color="#cbd5e1" metalness={0.25} roughness={0.32} />
       </mesh>
 
-      {/* Vertical Tail (dorsal fin + stabilizer + rudder with upper horn balance) */}
+      {/* Vertical Tail (dorsal fin + stabilizer + rudder + preset accents / ventral bumper) */}
       <mesh geometry={vFinGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#f1f5f9" metalness={0.14} roughness={0.26} />
       </mesh>
       <mesh geometry={rudderGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#e2e8f0" metalness={0.16} roughness={0.28} />
       </mesh>
+      {rudderAccentGeo && (
+        <mesh geometry={rudderAccentGeo} castShadow receiveShadow>
+          <meshStandardMaterial color={accentHex} metalness={0.16} roughness={0.24} />
+        </mesh>
+      )}
+      {ventralFinGeo && (
+        <mesh geometry={ventralFinGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.26} />
+        </mesh>
+      )}
 
       {/* Hinge-line seam grooves */}
       <lineSegments geometry={seamsGeo}>
         <lineBasicMaterial color="#475569" transparent opacity={0.75} />
       </lineSegments>
 
-      {/* Fuselage with Omni-Vision windows & navy/sky/red livery */}
+      {/* Fuselage with Omni-Vision / canopy glass & preset livery */}
       <mesh
         geometry={fuselageGeo}
         material={fuselageMaterials}
@@ -616,24 +1080,29 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         receiveShadow
       />
 
-      {/* Lower cowling exhaust pipe stub locked to belly surface */}
-      <mesh position={anchors.exhaustPos} rotation={[0.4, 0, 0.35]}>
-        <cylinderGeometry args={[0.022, 0.024, 0.18, 10]} />
-        <meshStandardMaterial color="#475569" metalness={0.75} roughness={0.38} />
-      </mesh>
+      {/* Lower cowling exhaust pipe stub (piston engines only) */}
+      {config.propulsionType !== 'glider' &&
+        config.propulsionType !== 'electric' && (
+          <mesh position={anchors.exhaustPos} rotation={[0.4, 0, 0.35]}>
+            <cylinderGeometry args={[0.022, 0.024, 0.18, 10]} />
+            <meshStandardMaterial color="#475569" metalness={0.75} roughness={0.38} />
+          </mesh>
+        )}
 
-      {/* Recessed cowling intake bezels locked to front cowling flanks */}
-      {[anchors.intakeLeftPos, anchors.intakeRightPos].map((pos, idx) => (
-        <mesh
-          key={idx}
-          position={pos}
-          rotation={[0, 0, Math.PI / 2]}
-          scale={[1.0, 0.85 * intakeDiaScale, 1.15 * intakeDiaScale]}
-        >
-          <cylinderGeometry args={[0.055, 0.055, 0.06, 16]} />
-          <meshStandardMaterial color="#0f172a" metalness={0.35} roughness={0.6} />
-        </mesh>
-      ))}
+      {/* C172S recessed cowling cheek intake bezels */}
+      {presetId === 'c172s' &&
+        config.propulsionType !== 'glider' &&
+        [anchors.intakeLeftPos, anchors.intakeRightPos].map((pos, idx) => (
+          <mesh
+            key={idx}
+            position={pos}
+            rotation={[0, 0, Math.PI / 2]}
+            scale={[1.0, 0.85 * intakeDiaScale, 1.15 * intakeDiaScale]}
+          >
+            <cylinderGeometry args={[0.055, 0.055, 0.06, 16]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.35} roughness={0.6} />
+          </mesh>
+        ))}
 
       {/* Wingtip Navigation Light Lenses (Port Red / Starboard Green) */}
       <mesh position={[xNavTip, -yNavTipStarboard, zNavTip]}>
@@ -653,7 +1122,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         />
       </mesh>
 
-      {/* Underwing Pitot Tube under port wing (vertical Z mast recessed into wing skin + forward X probe) */}
+      {/* Underwing Pitot Tube under port wing */}
       <group position={[pitotX, pitotY, pitotZ]}>
         <mesh position={[0, 0, -0.025]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.006, 0.008, 0.064, 8]} />
@@ -665,22 +1134,40 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         </mesh>
       </group>
 
-      {/* Wing Struts */}
-      <mesh geometry={leftStrutGeo} castShadow>
-        <meshStandardMaterial color="#e2e8f0" metalness={0.32} roughness={0.28} />
-      </mesh>
-      <mesh geometry={rightStrutGeo} castShadow>
-        <meshStandardMaterial color="#e2e8f0" metalness={0.32} roughness={0.28} />
-      </mesh>
+      {/* Wing Struts (braced high-wing aircraft only) */}
+      {leftStrutGeo && rightStrutGeo && (
+        <>
+          <mesh geometry={leftStrutGeo} castShadow>
+            <meshStandardMaterial color="#e2e8f0" metalness={0.32} roughness={0.28} />
+          </mesh>
+          <mesh geometry={rightStrutGeo} castShadow>
+            <meshStandardMaterial color="#e2e8f0" metalness={0.32} roughness={0.28} />
+          </mesh>
+        </>
+      )}
 
-      {/* Sculpted Propeller & Chrome Spinner */}
-      <PropellerAssembly
-        anchors={anchors}
-        spinEnabled={spinProp && config.propulsionType !== 'glider'}
-      />
+      {/* Sculpted Propeller & Spinner (hidden for unpowered glider nose) */}
+      {propBlades > 0 && (
+        <PropellerAssembly
+          anchors={anchors}
+          spinEnabled={spinProp}
+          propBlades={propBlades}
+          {...propSpec}
+        />
+      )}
 
-      {/* Tricycle Landing Gear decoupled from Wing Root X */}
-      {!config.retractable_gear && <TricycleLandingGear anchors={anchors} />}
+      {/* Aircraft-specific Landing Gear */}
+      {presetId === 'ask21' ? (
+        <Ask21MonowheelGear anchors={anchors} />
+      ) : !config.retractable_gear ? (
+        presetId === 'sr22' ? (
+          <Sr22FairedGear anchors={anchors} />
+        ) : presetId === 'velis_electro' ? (
+          <VelisBareGear anchors={anchors} />
+        ) : (
+          <TricycleLandingGear anchors={anchors} />
+        )
+      ) : null}
 
       {/* Spanwise Lift Ribbon */}
       {showLiftRibbon && <LiftRibbon />}
@@ -691,9 +1178,15 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
           <TelemetryMarker
             x={config.x_cg_m}
             zCenterline={zCenterline}
+            zFloor={anchors.zLocalFloor}
             color="#22c55e"
           />
-          <TelemetryMarker x={xNp} zCenterline={zCenterline} color="#ef4444" />
+          <TelemetryMarker
+            x={xNp}
+            zCenterline={zCenterline}
+            zFloor={anchors.zLocalFloor}
+            color="#ef4444"
+          />
         </group>
       )}
     </group>

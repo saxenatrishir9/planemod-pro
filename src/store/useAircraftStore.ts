@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { analyze } from '../physics/analyze.ts';
+import { getAircraftPreset } from '../physics/presets.ts';
 import {
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
@@ -8,6 +9,7 @@ import {
   type AircraftConfig,
   type FlightState,
   type NumericInputKey,
+  type PresetId,
   type SolverOutput,
 } from '../physics/types.ts';
 import type { UnitSystem } from '../ui/units.ts';
@@ -31,6 +33,7 @@ export interface AircraftStoreState {
   setUnitSystem: (unitSystem: UnitSystem) => void;
   setShowCgNp: (show: boolean) => void;
   setShowLiftRibbon: (show: boolean) => void;
+  applyPreset: (presetId: PresetId) => void;
   resetToBaseline: () => void;
 }
 
@@ -101,10 +104,23 @@ export const useAircraftStore = create<AircraftStoreState>((set) => ({
   setShowCgNp: (showCgNp) => set({ showCgNp }),
   setShowLiftRibbon: (showLiftRibbon) => set({ showLiftRibbon }),
 
-  resetToBaseline: () =>
+  applyPreset: (presetId) =>
     set(() => {
-      const config = { ...C172S_BASELINE_CONFIG };
-      const flight = { ...C172S_BASELINE_FLIGHT };
+      const preset = getAircraftPreset(presetId);
+      const config = { ...preset.config };
+      const flight = { ...preset.flight };
+      return {
+        config,
+        flight,
+        output: analyze(config, flight),
+      };
+    }),
+
+  resetToBaseline: () =>
+    set((state) => {
+      const preset = getAircraftPreset(state.config.presetId);
+      const config = { ...preset.config };
+      const flight = { ...preset.flight };
       return {
         config,
         flight,

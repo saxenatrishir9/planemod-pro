@@ -11,6 +11,7 @@ import {
   FLAP_HINGE_EFFICIENCY,
   effectiveFlapDeflectionDeg,
   flapSectionDeltaClMax,
+  getAirframeVerticalOffsets,
   glauertFlapEffectiveness,
 } from './empirical.ts';
 import type {
@@ -430,10 +431,9 @@ export function solveVlm(
   spanwiseResolution = 12,
   chordwiseResolution = 4,
 ): VlmSolverResult {
-  // High-wing Cessna 172S: horizontal tail sits at z = -0.60 m below wing root
   const cH = c.h_area_m2 / c.h_span_m;
   const xLeH = wd.x_ac_w + c.h_arm_m - 0.25 * cH;
-  const zTail = -0.6;
+  const { zWingRoot, zHTail } = getAirframeVerticalOffsets(c);
 
   const flapDeflectionDeg = c.flapDeflectionDeg ?? 0.0;
   let wingFlapCfg: WingFlapPanelConfig | undefined;
@@ -460,11 +460,11 @@ export function solveVlm(
   const wingMesh = buildSurfacePanels(
     0,
     c.x_le_root_m,
-    0.0,
+    zWingRoot,
     wd.c_r,
     wd.x_le_tip,
     c.span_m * 0.5,
-    wd.z_tip,
+    zWingRoot + wd.z_tip,
     wd.c_t,
     spanwiseResolution,
     chordwiseResolution,
@@ -475,11 +475,11 @@ export function solveVlm(
   const tailMesh = buildSurfacePanels(
     1,
     xLeH,
-    zTail,
+    zHTail,
     cH,
     xLeH,
     c.h_span_m * 0.5,
-    zTail,
+    zHTail,
     cH,
     spanwiseResolution,
     chordwiseResolution,

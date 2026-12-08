@@ -15,6 +15,7 @@ import {
   type AtmosphereState,
   type FlapType,
   type FlightState,
+  type PresetId,
   type PropulsionType,
   type WeightBreakdown,
   type WingDerivedGeometry,
@@ -272,37 +273,189 @@ export function effectiveBatteryMassKg(c: AircraftConfig): number {
 }
 
 /**
- * Coupled structural weight snowball loop anchored to the C172S baseline (743 kg empty).
- * Iterates until |Delta m_tot| < 0.01 kg (up to 50 iterations).
+ * Single source-of-truth vertical z-offsets [m] for main wing root and H-tail
+ * shared between the 3D VLM solver and procedural 3D geometry.
+ */
+export function getAirframeVerticalOffsets(c: AircraftConfig): {
+  zWingRoot: number;
+  zHTail: number;
+  cabinHeight: number;
+} {
+  const rRatio = (c.fuselage_diameter_m * 0.5) / 0.575;
+  const cabinHeight = Math.min(
+    1.52,
+    Math.max(0.56, 1.195 * (0.45 + 0.55 * rRatio)),
+  );
+  const wingMount = c.wingMount ?? 'high';
+  const tailConfig = c.tailConfig ?? 'conventional';
+  const zWingRoot =
+    wingMount === 'low'
+      ? -(cabinHeight - 0.18 * (cabinHeight / 1.195))
+      : wingMount === 'mid'
+        ? -0.45 * cabinHeight
+        : 0.0;
+  const zHTail =
+    tailConfig === 't_tail' ? -0.62 + 0.94 * c.v_span_m : -0.6;
+  return { zWingRoot, zHTail, cabinHeight };
+}
+
+interface PresetWeightAnchor {
+  S0: number;
+  AR0: number;
+  tc0: number;
+  Nz0: number;
+  mtot0: number;
+  f0: number;
+  swetF0: number;
+  stail0: number;
+  pmax0: number;
+  kMatBase: number;
+  wingBaseKg: number;
+  fusBaseKg: number;
+  tailBaseKg: number;
+  propBaseKg: number;
+  sysBaseKg: number;
+}
+
+const PRESET_WEIGHT_ANCHORS: Record<PresetId, PresetWeightAnchor> = {
+  c172s: {
+    S0: 16.17,
+    AR0: (11.0 * 11.0) / 16.17,
+    tc0: 0.12,
+    Nz0: 5.7,
+    mtot0: 1157.0,
+    f0: 8.28 / 1.15,
+    swetF0: fuselageWettedArea(8.28, 1.15),
+    stail0: 3.35 + 1.73,
+    pmax0: 134226.0,
+    kMatBase: 1.0,
+    wingBaseKg: 105.0,
+    fusBaseKg: 135.0,
+    tailBaseKg: 22.0,
+    propBaseKg: 175.0,
+    sysBaseKg: 306.0,
+  },
+  sr22: {
+    S0: 13.46,
+    AR0: (11.68 * 11.68) / 13.46,
+    tc0: 0.12,
+    Nz0: 5.7,
+    mtot0: 1633.0,
+    f0: 7.92 / 1.24,
+    swetF0: fuselageWettedArea(7.92, 1.24),
+    stail0: 2.65 + 1.5,
+    pmax0: 231167.0,
+    kMatBase: 0.85,
+    wingBaseKg: 165.0,
+    fusBaseKg: 215.0,
+    tailBaseKg: 35.0,
+    propBaseKg: 245.0,
+    sysBaseKg: 380.0,
+  },
+  ask21: {
+    S0: 17.95,
+    AR0: (17.0 * 17.0) / 17.95,
+    tc0: 0.14,
+    Nz0: 6.5,
+    mtot0: 550.0,
+    f0: 8.35 / 0.72,
+    swetF0: fuselageWettedArea(8.35, 0.72),
+    stail0: 2.2 + 1.35,
+    pmax0: 20000.0,
+    kMatBase: 0.93,
+    wingBaseKg: 175.0,
+    fusBaseKg: 112.0,
+    tailBaseKg: 18.0,
+    propBaseKg: 0.0,
+    sysBaseKg: 55.0,
+  },
+  velis_electro: {
+    S0: 9.51,
+    AR0: (10.71 * 10.71) / 9.51,
+    tc0: 0.12,
+    Nz0: 5.7,
+    mtot0: 600.0,
+    f0: 6.47 / 1.08,
+    swetF0: fuselageWettedArea(6.47, 1.08),
+    stail0: 1.55 + 1.05,
+    pmax0: 57600.0,
+    kMatBase: 0.85,
+    wingBaseKg: 72.0,
+    fusBaseKg: 82.0,
+    tailBaseKg: 14.0,
+    propBaseKg: 52.0,
+    sysBaseKg: 68.0,
+  },
+};
+
+interface PresetDragProfile {
+  gearDragArea: number;
+  strutDragArea: number;
+  coolingDragArea: number;
+  laminarScale: number;
+}
+
+const PRESET_DRAG_PROFILES: Record<PresetId, PresetDragProfile> = {
+  c172s: {
+    gearDragArea: 0.162,
+    strutDragArea: 0.045,
+    coolingDragArea: 0.04,
+    laminarScale: 1.0,
+  },
+  sr22: {
+    gearDragArea: 0.065,
+    strutDragArea: 0.0,
+    coolingDragArea: 0.025,
+    laminarScale: 0.92,
+  },
+  ask21: {
+    gearDragArea: 0.012,
+    strutDragArea: 0.0,
+    coolingDragArea: 0.0,
+    laminarScale: 0.62,
+  },
+  velis_electro: {
+    gearDragArea: 0.068,
+    strutDragArea: 0.0,
+    coolingDragArea: 0.008,
+    laminarScale: 0.85,
+  },
+};
+
+/**
+ * Coupled structural weight snowball loop anchored to the active aircraft class baseline.
+ * C172S reproduces exact v1 (743 kg empty). Iterates until |Delta m_tot| < 0.01 kg.
  */
 export function coupledWeight(
   c: AircraftConfig,
   wd: WingDerivedGeometry,
 ): WeightBreakdown {
-  const k_mat = MATERIAL_FACTORS[c.material];
-  const S0 = 16.17;
-  const AR0 = (11.0 * 11.0) / 16.17;
-  const tc0 = 0.12;
-  const Nz0 = 5.7;
-  const mtot0 = 1157.0;
-  const f0 = 8.28 / 1.15;
-  const swet_f0 = fuselageWettedArea(8.28, 1.15);
-  const stail0 = 3.35 + 1.73;
-  const pmax0 = 134226.0;
+  const presetId: PresetId = c.presetId ?? 'c172s';
+  const anchor = PRESET_WEIGHT_ANCHORS[presetId] ?? PRESET_WEIGHT_ANCHORS.c172s;
+  const k_mat = MATERIAL_FACTORS[c.material] / anchor.kMatBase;
+  const { S0, AR0, tc0, Nz0, mtot0, f0, swetF0, stail0, pmax0 } = anchor;
 
   const f = c.fuselage_length_m / c.fuselage_diameter_m;
   const swet_f = fuselageWettedArea(c.fuselage_length_m, c.fuselage_diameter_m);
 
   const m_fuselage_kg =
-    k_mat * 135.0 * Math.pow(swet_f / swet_f0, 1.086) * Math.pow(f0 / f, 0.051);
+    k_mat *
+    anchor.fusBaseKg *
+    Math.pow(swet_f / swetF0, 1.086) *
+    Math.pow(f0 / f, 0.051);
   const m_tail_kg =
-    k_mat * 22.0 * Math.pow((c.h_area_m2 + c.v_area_m2) / stail0, 0.85);
-  const m_prop_kg = 175.0 * Math.pow(c.max_power_sl_w / pmax0, 0.78);
-  const m_systems_kg = 306.0;
+    k_mat *
+    anchor.tailBaseKg *
+    Math.pow((c.h_area_m2 + c.v_area_m2) / stail0, 0.85);
+  const m_prop_kg =
+    anchor.propBaseKg > 0
+      ? anchor.propBaseKg * Math.pow(c.max_power_sl_w / pmax0, 0.78)
+      : 0.0;
+  const m_systems_kg = anchor.sysBaseKg;
 
   const wingGeomFactor =
     k_mat *
-    105.0 *
+    anchor.wingBaseKg *
     Math.pow(c.area_m2 / S0, 0.758) *
     Math.pow(wd.ar / AR0, 0.6) *
     Math.pow(1.0 / Math.cos(wd.sweep_rad), 0.9) *
@@ -406,10 +559,17 @@ export function parasiteDragCd0(
     cf(re_h) * ff_h * 1.04 * swet_h +
     cf(re_v) * ff_v * 1.04 * swet_v;
 
-  const cd0Clean = (1.07 * cleanArea) / c.area_m2;
-  const f_gear = c.retractable_gear ? 0.0 : 0.162;
-  // Fixed drag areas (D/q): landing gear + wing struts (0.045) + cooling (0.040)
-  return cd0Clean + (f_gear + 0.045 + 0.04) / c.area_m2 + flapDeltaCd0(c);
+  const presetId: PresetId = c.presetId ?? 'c172s';
+  const dragProf = PRESET_DRAG_PROFILES[presetId] ?? PRESET_DRAG_PROFILES.c172s;
+
+  const cd0Clean = (dragProf.laminarScale * 1.07 * cleanArea) / c.area_m2;
+  const f_gear = c.retractable_gear ? 0.0 : dragProf.gearDragArea;
+  const f_strut = (c.wingMount ?? 'high') === 'low' ? 0.0 : dragProf.strutDragArea;
+  const f_cool =
+    (c.propulsionType ?? 'fixed_pitch') === 'glider'
+      ? 0.0
+      : dragProf.coolingDragArea;
+  return cd0Clean + (f_gear + f_strut + f_cool) / c.area_m2 + flapDeltaCd0(c);
 }
 
 /**

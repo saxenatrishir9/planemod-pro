@@ -181,8 +181,17 @@ export function sweepPowerCurve(
       : 1.0 / (Math.PI * wing.ar * 0.8);
 
   const vStart = vMinMs ?? Math.max(15.0, vStall * 0.85);
-  const vEnd = Math.max(vStart + 5.0, vMaxMs);
-  const count = Math.max(2, steps);
+  const vMaxExtended = Math.max(
+    vMaxMs,
+    flight.airspeed_ms * 1.08,
+    (config.propDesignCruiseMs ?? V_CRUISE_REF_MS) * 1.08,
+  );
+  const vEnd = Math.max(vStart + 5.0, vMaxExtended);
+  const count = Math.max(
+    2,
+    steps,
+    Math.ceil((vEnd - vStart) / 2.5),
+  );
   const points: PowerCurvePoint[] = [];
 
   const clMax3d = effectiveClMax3d(config, wing);

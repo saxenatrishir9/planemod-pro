@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { getAircraftPreset } from '../physics/presets.ts';
 import {
   INPUT_BOUNDS,
   type FlapType,
   type MaterialType,
   type NumericInputKey,
   type PropulsionType,
+  type TailConfig,
+  type WingMount,
 } from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import {
@@ -159,6 +162,27 @@ export function InputSidebar({
       <div className="space-y-4 px-4 py-4 lg:flex-1 lg:overflow-y-auto">
         {activeTab === 'wing' && (
           <>
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-slate-300">
+                Wing Mount
+              </span>
+              <div className="grid grid-cols-3 gap-1 rounded-md border border-slate-800 bg-slate-900/70 p-1">
+                {(['high', 'mid', 'low'] as WingMount[]).map((mount) => (
+                  <button
+                    key={mount}
+                    type="button"
+                    onClick={() => setConfigField('wingMount', mount)}
+                    className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
+                      config.wingMount === mount
+                        ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                    }`}
+                  >
+                    {mount === 'high' ? 'High' : mount === 'mid' ? 'Mid' : 'Low'}
+                  </button>
+                ))}
+              </div>
+            </div>
             <UnitSlider
               id="span"
               label="Wingspan"
@@ -322,6 +346,27 @@ export function InputSidebar({
 
         {activeTab === 'body' && (
           <>
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-slate-300">
+                Empennage Layout
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-md border border-slate-800 bg-slate-900/70 p-1">
+                {(['conventional', 't_tail'] as TailConfig[]).map((tail) => (
+                  <button
+                    key={tail}
+                    type="button"
+                    onClick={() => setConfigField('tailConfig', tail)}
+                    className={`cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition ${
+                      config.tailConfig === tail
+                        ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                    }`}
+                  >
+                    {tail === 'conventional' ? 'Conventional' : 'T-Tail'}
+                  </button>
+                ))}
+              </div>
+            </div>
             <UnitSlider
               id="fus-len"
               label="Fuselage Length"
@@ -608,7 +653,7 @@ export function InputSidebar({
           onClick={resetToBaseline}
           className="w-full cursor-pointer rounded-md border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700 hover:text-white"
         >
-          Reset to C172S Baseline
+          Reset to {getAircraftPreset(config.presetId).shortName} Baseline
         </button>
       </div>
     </aside>

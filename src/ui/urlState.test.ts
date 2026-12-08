@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AIRCRAFT_PRESETS } from '../physics/presets.ts';
 import {
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
@@ -121,6 +122,60 @@ describe('URL ?cfg= State Serialization', () => {
     expect(decoded.config.propDesignCruiseMs).toBe(63.0);
     expect(decoded.config.batteryMassKg).toBe(0);
     expect(decoded.config.batteryWhPerKg).toBe(220);
+    expect(decoded.config.presetId).toBe('c172s');
+    expect(decoded.config.wingMount).toBe('high');
+    expect(decoded.config.tailConfig).toBe('conventional');
+  });
+
+  it('round-trips fleet presets and wingMount/tailConfig overrides and rejects invalid layout enums', () => {
+    const customSr22: AircraftConfig = {
+      ...AIRCRAFT_PRESETS.sr22.config,
+      tailConfig: 't_tail',
+      flapDeflectionDeg: 10,
+    };
+    const token = encodeDesignToQuery(
+      customSr22,
+      AIRCRAFT_PRESETS.sr22.flight,
+      'imperial',
+    );
+    const decoded = decodeDesignFromQuery(`?cfg=${token}`);
+    expect(decoded.isRestored).toBe(true);
+    expect(decoded.unitSystem).toBe('imperial');
+    expect(decoded.config).toEqual(customSr22);
+    expect(decoded.flight).toEqual(AIRCRAFT_PRESETS.sr22.flight);
+
+    const askToken = encodeDesignToQuery(
+      AIRCRAFT_PRESETS.ask21.config,
+      AIRCRAFT_PRESETS.ask21.flight,
+      'si',
+    );
+    const decodedAsk = decodeDesignFromQuery(`?cfg=${askToken}`);
+    expect(decodedAsk.config).toEqual(AIRCRAFT_PRESETS.ask21.config);
+    expect(decodedAsk.flight).toEqual(AIRCRAFT_PRESETS.ask21.flight);
+
+    const midToken = encodeDesignToQuery(
+      { ...C172S_BASELINE_CONFIG, wingMount: 'mid' },
+      C172S_BASELINE_FLIGHT,
+      'si',
+    );
+    const decodedMid = decodeDesignFromQuery(`?cfg=${midToken}`);
+    expect(decodedMid.config.wingMount).toBe('mid');
+
+    const badLayoutPayload = {
+      c: {
+        presetId: 'spaceship',
+        wingMount: 'mid_floating',
+        tailConfig: 'v_quad',
+      },
+    };
+    const badToken = btoa(JSON.stringify(badLayoutPayload))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    const sanitized = decodeDesignFromQuery(`?cfg=${badToken}`);
+    expect(sanitized.config.presetId).toBe('c172s');
+    expect(sanitized.config.wingMount).toBe('high');
+    expect(sanitized.config.tailConfig).toBe('conventional');
   });
 
   it('round-trips v2 flap and propulsion fields and rejects/clamps invalid v2 overrides', () => {

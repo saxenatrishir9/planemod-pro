@@ -6,6 +6,23 @@
 
 export type MaterialType = 'aluminum' | 'cfrp' | 'fiberglass' | 'wood_fabric';
 
+export type PresetId = 'c172s' | 'sr22' | 'ask21' | 'velis_electro';
+
+export const PRESET_IDS: readonly PresetId[] = [
+  'c172s',
+  'sr22',
+  'ask21',
+  'velis_electro',
+];
+
+export type WingMount = 'high' | 'mid' | 'low';
+
+export const WING_MOUNTS: readonly WingMount[] = ['high', 'mid', 'low'];
+
+export type TailConfig = 'conventional' | 't_tail';
+
+export const TAIL_CONFIGS: readonly TailConfig[] = ['conventional', 't_tail'];
+
 export type FlapType = 'plain' | 'slotted' | 'fowler';
 
 export const FLAP_TYPES: readonly FlapType[] = ['plain', 'slotted', 'fowler'];
@@ -31,6 +48,11 @@ export const MATERIAL_FACTORS: Record<MaterialType, number> = {
 };
 
 export interface AircraftConfig {
+  // Airframe preset & layout (v2)
+  presetId: PresetId;
+  wingMount: WingMount;
+  tailConfig: TailConfig;
+
   // Wing geometry
   span_m: number;
   area_m2: number;
@@ -94,7 +116,14 @@ export interface InputBound {
 
 export type NumericInputKey = Exclude<
   keyof FullAircraftInput,
-  'naca_code' | 'retractable_gear' | 'material' | 'flapType' | 'propulsionType'
+  | 'presetId'
+  | 'wingMount'
+  | 'tailConfig'
+  | 'naca_code'
+  | 'retractable_gear'
+  | 'material'
+  | 'flapType'
+  | 'propulsionType'
 >;
 
 export const INPUT_BOUNDS: Record<NumericInputKey, InputBound> = {
@@ -136,6 +165,9 @@ export const INPUT_BOUNDS: Record<NumericInputKey, InputBound> = {
 };
 
 export const C172S_BASELINE_CONFIG: AircraftConfig = {
+  presetId: 'c172s',
+  wingMount: 'high',
+  tailConfig: 'conventional',
   span_m: 11.0,
   area_m2: 16.17,
   taper_ratio: 0.687,

@@ -1,6 +1,7 @@
 import { Line } from '@react-three/drei';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
+import { getAirframeVerticalOffsets } from '../physics/empirical.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 
 function liftRatioToColor(ratio: number, target: THREE.Color): void {
@@ -52,6 +53,7 @@ export function LiftRibbon() {
       wing,
     } = output;
     const halfSpan = config.span_m * 0.5;
+    const { zWingRoot } = getAirframeVerticalOffsets(config);
     const xQcRoot = config.x_le_root_m + 0.25 * wing.c_r;
     const xQcTip = wing.x_le_tip + 0.25 * wing.c_t;
     const clMax = Math.max(0.1, config.cl_max_section);
@@ -82,7 +84,7 @@ export function LiftRibbon() {
       const st = stations[i];
       const eta = Math.min(1.0, Math.abs(st.y) / Math.max(halfSpan, 1e-6));
       const xQc = xQcRoot + eta * (xQcTip - xQcRoot);
-      const zQc = eta * wing.z_tip;
+      const zQc = zWingRoot + eta * wing.z_tip;
       const zBase = zQc + 0.065 * st.chord;
       const zTop = zBase + st.cl * heightScale;
 

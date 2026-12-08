@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import benchmarkData from '../../benchmark/benchmark_cases.json';
 import { analyze, sweepDragPolar, sweepPowerCurve } from './analyze.ts';
 import { shaftPowerAvailable } from './empirical.ts';
+import { AIRCRAFT_PRESETS } from './presets.ts';
 import {
   C172S_BASELINE,
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
   FLAP_TYPES,
   INPUT_BOUNDS,
+  PRESET_IDS,
   PROPULSION_TYPES,
   type AircraftConfig,
   type FlapType,
@@ -706,5 +708,127 @@ describe('PlaneMod Pro v2.0 Takeoff & Landing Field Length Model', () => {
     );
     expect(underpowered.takeoffGroundRollM).toBeNull();
     expect(underpowered.takeoffDistance50ftM).toBeNull();
+  });
+});
+
+describe('PlaneMod Pro v2.0 Fleet Presets, Layout & Power Curve High-Speed Sweep', () => {
+  const MPS_TO_FPM = 196.8503937;
+
+  it('evaluates all 4 fleet presets cleanly within POH-realistic bands', () => {
+    for (const id of PRESET_IDS) {
+      const preset = AIRCRAFT_PRESETS[id];
+      const out = analyze(preset.config, preset.flight);
+      assertAllFiniteScalars(out);
+      expect(out.is_stalled).toBe(false);
+      expect(out.static_margin).toBeGreaterThan(0.08);
+      expect(out.landingDistance50ftM).toBeGreaterThan(
+        out.landingGroundRollM,
+      );
+      assertFullRunFinite({ ...preset.config, ...preset.flight });
+    }
+
+    // SR22 (Constant-Speed, Low-Wing, Composite)
+    const sr22 = AIRCRAFT_PRESETS.sr22;
+    const sr22Crz = analyze(sr22.config, sr22.flight);
+    const sr22SlCurve = sweepPowerCurve(
+      sr22.config,
+      { ...sr22.flight, altitude_m: 0 },
+      undefined,
+      95,
+      60,
+    );
+    const sr22SlRocFpm =
+      Math.max(...sr22SlCurve.map((pt) => pt.roc_ms)) * MPS_TO_FPM;
+    expect(sr22Crz.weights.m_empty_kg).toBeCloseTo(1040, -1);
+    expect(sr22Crz.weights.m_tot_kg).toBeCloseTo(1633, -1);
+    expect(sr22SlRocFpm).toBeGreaterThan(1150);
+    expect(sr22SlRocFpm).toBeLessThan(1450);
+
+    // ASK-21 (Glider, T-Tail, Composite)
+    const ask21 = AIRCRAFT_PRESETS.ask21;
+    const ask21Out = analyze(ask21.config, ask21.flight);
+    const ask21Curve = sweepPowerCurve(
+      ask21.config,
+      { ...ask21.flight, altitude_m: 0 },
+      16,
+      70,
+      60,
+    );
+    const ask21LdMax = Math.max(
+      ...ask21Curve.map((pt) => pt.cl_required / pt.cd_total),
+    );
+    const ask21MinSink = Math.min(...ask21Curve.map((pt) => -pt.roc_ms));
+    expect(ask21Out.weights.m_empty_kg).toBeCloseTo(360, 0);
+    expect(ask21Out.weights.m_tot_kg).toBeGreaterThanOrEqual(540);
+    expect(ask21Out.weights.m_tot_kg).toBeLessThanOrEqual(580);
+    expect(ask21Out.takeoffGroundRollM).toBeNull();
+    expect(ask21Out.takeoffDistance50ftM).toBeNull();
+    expect(ask21LdMax).toBeGreaterThan(30);
+    expect(ask21LdMax).toBeLessThan(38);
+    expect(ask21MinSink).toBeGreaterThan(0.55);
+    expect(ask21MinSink).toBeLessThan(0.8);
+    expect(ask21Out.v_stall_ms).toBeGreaterThan(17.5);
+    expect(ask21Out.v_stall_ms).toBeLessThan(21.5);
+
+    // Velis Electro (Electric, T-Tail, Composite)
+    const velis = AIRCRAFT_PRESETS.velis_electro;
+    const velisCrz = analyze(velis.config, velis.flight);
+    const velisSlCurve = sweepPowerCurve(
+      velis.config,
+      { ...velis.flight, altitude_m: 0 },
+      undefined,
+      95,
+      60,
+    );
+    const velisSlRocFpm =
+      Math.max(...velisSlCurve.map((pt) => pt.roc_ms)) * MPS_TO_FPM;
+    expect(velisCrz.weights.m_tot_kg).toBeCloseTo(600, 0);
+    expect(velisCrz.endurance_hr).toBeGreaterThan(0.85);
+    expect(velisCrz.endurance_hr).toBeLessThan(1.15);
+    expect(velisSlRocFpm).toBeGreaterThan(550);
+    expect(velisSlRocFpm).toBeLessThan(800);
+  });
+
+  it('extends sweepPowerCurve past high-speed cruise (>220 kt / 115 m/s) without truncation', () => {
+    const fastFlight: FlightState = {
+      altitude_m: 2438.4,
+      airspeed_ms: 115.0,
+      alpha_deg: 1.0,
+    };
+    const curve = sweepPowerCurve(
+      AIRCRAFT_PRESETS.sr22.config,
+      fastFlight,
+      undefined,
+      95.0,
+      25,
+    );
+    expect(curve[curve.length - 1].airspeed_ms).toBeGreaterThan(
+      fastFlight.airspeed_ms,
+    );
+    expect(curve.length).toBeGreaterThanOrEqual(25);
+  });
+
+  it('couples wingMount (high/mid/low) and tailConfig into VLM stability and vertical geometry cleanly', () => {
+    const highConv = analyze(
+      { ...C172S_BASELINE_CONFIG, wingMount: 'high', tailConfig: 'conventional' },
+      C172S_BASELINE_FLIGHT,
+    );
+    const midConv = analyze(
+      { ...C172S_BASELINE_CONFIG, wingMount: 'mid', tailConfig: 'conventional' },
+      C172S_BASELINE_FLIGHT,
+    );
+    const lowT = analyze(
+      { ...C172S_BASELINE_CONFIG, wingMount: 'low', tailConfig: 't_tail' },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(Number.isFinite(midConv.cm)).toBe(true);
+    expect(Number.isFinite(lowT.cm)).toBe(true);
+    expect(Number.isFinite(lowT.x_np_m)).toBe(true);
+    expect(lowT.cm).not.toBeCloseTo(highConv.cm, 4);
+
+    // Verify published dimensions on updated presets
+    expect(AIRCRAFT_PRESETS.ask21.config.wingMount).toBe('mid');
+    expect(AIRCRAFT_PRESETS.ask21.config.fuselage_diameter_m).toBe(0.72);
+    expect(AIRCRAFT_PRESETS.velis_electro.config.fuselage_diameter_m).toBe(1.08);
   });
 });

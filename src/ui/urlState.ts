@@ -4,20 +4,27 @@
  * all decoded values through INPUT_BOUNDS on startup.
  */
 
+import { getAircraftPreset } from '../physics/presets.ts';
 import {
   C172S_BASELINE_CONFIG,
   C172S_BASELINE_FLIGHT,
   FLAP_TYPES,
   INPUT_BOUNDS,
   MATERIAL_FACTORS,
+  PRESET_IDS,
   PROPULSION_TYPES,
+  TAIL_CONFIGS,
+  WING_MOUNTS,
   clampInput,
   type AircraftConfig,
   type FlapType,
   type FlightState,
   type MaterialType,
   type NumericInputKey,
+  type PresetId,
   type PropulsionType,
+  type TailConfig,
+  type WingMount,
 } from '../physics/types.ts';
 import type { UnitSystem } from './units.ts';
 
@@ -63,10 +70,15 @@ export function encodeDesignToQuery(
   flight: FlightState,
   unitSystem: UnitSystem,
 ): string {
+  const basePreset = getAircraftPreset(config.presetId);
   const diffConfig: Partial<AircraftConfig> = {};
+  if (config.presetId !== 'c172s') {
+    diffConfig.presetId = config.presetId;
+  }
   (Object.keys(C172S_BASELINE_CONFIG) as Array<keyof AircraftConfig>).forEach((key) => {
+    if (key === 'presetId') return;
     const val = config[key];
-    if (val !== C172S_BASELINE_CONFIG[key]) {
+    if (val !== basePreset.config[key]) {
       (diffConfig as Record<string, unknown>)[key] = val;
     }
   });
@@ -74,7 +86,7 @@ export function encodeDesignToQuery(
   const diffFlight: Partial<FlightState> = {};
   (Object.keys(C172S_BASELINE_FLIGHT) as Array<keyof FlightState>).forEach((key) => {
     const val = flight[key];
-    if (val !== C172S_BASELINE_FLIGHT[key]) {
+    if (val !== basePreset.flight[key]) {
       diffFlight[key] = val;
     }
   });
@@ -112,8 +124,19 @@ export function decodeDesignFromQuery(search: string): DecodedDesignState {
     }
 
     const payload = raw as CompactPayload;
-    const config: AircraftConfig = { ...C172S_BASELINE_CONFIG };
-    const flight: FlightState = { ...C172S_BASELINE_FLIGHT };
+    const rawPreset =
+      payload.c && typeof payload.c === 'object' && !Array.isArray(payload.c)
+        ? (payload.c as Record<string, unknown>).presetId
+        : undefined;
+    const validPresetId: PresetId =
+      typeof rawPreset === 'string' &&
+      (PRESET_IDS as readonly string[]).includes(rawPreset)
+        ? (rawPreset as PresetId)
+        : 'c172s';
+
+    const basePreset = getAircraftPreset(validPresetId);
+    const config: AircraftConfig = { ...basePreset.config };
+    const flight: FlightState = { ...basePreset.flight };
     let unitSystem: UnitSystem = 'si';
 
     if (payload.c && typeof payload.c === 'object' && !Array.isArray(payload.c)) {
@@ -122,7 +145,28 @@ export function decodeDesignFromQuery(search: string): DecodedDesignState {
         if (!(key in cObj)) continue;
         const val = cObj[key];
 
-        if (key === 'naca_code') {
+        if (key === 'presetId') {
+          if (
+            typeof val === 'string' &&
+            (PRESET_IDS as readonly string[]).includes(val)
+          ) {
+            config.presetId = val as PresetId;
+          }
+        } else if (key === 'wingMount') {
+          if (
+            typeof val === 'string' &&
+            (WING_MOUNTS as readonly string[]).includes(val)
+          ) {
+            config.wingMount = val as WingMount;
+          }
+        } else if (key === 'tailConfig') {
+          if (
+            typeof val === 'string' &&
+            (TAIL_CONFIGS as readonly string[]).includes(val)
+          ) {
+            config.tailConfig = val as TailConfig;
+          }
+        } else if (key === 'naca_code') {
           if (typeof val === 'string' && /^\d{4}$/.test(val.trim())) {
             config.naca_code = val.trim();
           }
