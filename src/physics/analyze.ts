@@ -18,6 +18,7 @@ import {
   stallSpeed,
   wingDerived,
 } from './empirical.ts';
+import { evaluateDesignGuardrails } from './guardrails.ts';
 import type {
   AircraftConfig,
   DragPolarPoint,
@@ -65,6 +66,14 @@ export function analyze(
     drag_n,
   );
   const field = computeFieldPerformance(config, atmosphere, wing, weights);
+  const guardrails = evaluateDesignGuardrails(
+    config,
+    wing,
+    weights,
+    { static_margin: vlm.static_margin, mach, atmosphere },
+    flight,
+    perf,
+  );
 
   return {
     atmosphere,
@@ -107,6 +116,7 @@ export function analyze(
     is_stalled: vlm.is_stalled,
     is_unstable: vlm.static_margin < 0.0,
     is_power_insufficient: perf.p_avail_w < perf.p_req_w,
+    guardrails,
   };
 }
 

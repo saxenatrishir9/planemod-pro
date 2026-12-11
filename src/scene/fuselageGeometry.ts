@@ -357,14 +357,16 @@ function buildAsk21Plan(c: AircraftConfig): FuselagePlan {
 }
 
 /**
- * Pipistrel Velis Electro: compact rounded electric motor nose with single lower lip vent,
- * bulbous teardrop 2-seat cabin pod with tall panoramic doors, rapid teardrop pinch at
- * ~40% length into razor-thin tubular tailboom (~18% cabin diameter).
+ * Pipistrel Velis Electro: compact rounded electric nose cone, steeply raked windshield
+ * terminating cleanly at x_le_root_m, high wing seated flush inside the sculpted cabin roof
+ * crown, full-height dark side door windows, and smooth pod-to-boom transition into a rigid
+ * composite tailboom (~22% cabin diameter).
  */
 function buildVelisPlan(c: AircraftConfig): FuselagePlan {
   const L = Math.max(2.5, c.fuselage_length_m);
   const R = c.fuselage_diameter_m * 0.5;
   const rRatio = R / 0.575;
+  const wd = wingDerived(c);
   const { xTailEnd } = getTailBoundsX(c);
 
   const bodyLen = Math.max(2.0, L - X_COWL_FRONT);
@@ -373,55 +375,87 @@ function buildVelisPlan(c: AircraftConfig): FuselagePlan {
   const cowlScale = Math.min(1.25, Math.max(0.75, bodyLen / 6.13));
   const xIntakeStart = X_COWL_FRONT + 0.035 * cowlScale;
   const xIntakeEnd = X_COWL_FRONT + 0.14 * cowlScale;
-  const xWindshieldBase = X_COWL_FRONT + 0.092 * bodyLen;
-  const xCabinFront = X_COWL_FRONT + 0.195 * bodyLen;
-  const xAPillarEnd = X_COWL_FRONT + 0.205 * bodyLen;
-  const xDoorEnd = X_COWL_FRONT + 0.355 * bodyLen;
-  const xPodShoulder = X_COWL_FRONT + 0.395 * bodyLen;
-  const xBoomStart = X_COWL_FRONT + 0.445 * bodyLen;
+  const xWindshieldBase = X_COWL_FRONT + 0.105 * bodyLen;
+
+  // Steeply raked windshield terminates cleanly right at the wing leading edge (x_le_root_m)
+  const xCabinFront = Math.max(
+    xWindshieldBase + 0.28,
+    Math.min(X_COWL_FRONT + 0.34 * bodyLen, c.x_le_root_m),
+  );
+  const xAPillarEnd = xCabinFront + 0.035;
+  const xCabinMid = Math.min(
+    xCabinFront + Math.max(0.28, 0.34 * wd.c_r),
+    X_COWL_FRONT + 0.40 * bodyLen,
+  );
+  const xDoorEnd = Math.max(
+    xCabinMid + 0.22,
+    Math.min(
+      X_COWL_FRONT + 0.44 * bodyLen,
+      xCabinFront + Math.max(0.55, 0.72 * wd.c_r),
+    ),
+  );
+  const xDoorGlassEnd = Math.max(xCabinMid + 0.15, xDoorEnd - 0.045);
+  const xWingTe = Math.max(
+    xDoorEnd + 0.16,
+    Math.min(X_COWL_FRONT + 0.50 * bodyLen, c.x_le_root_m + wd.c_r),
+  );
+  const xBoomStart = Math.max(xWingTe + 0.50, X_COWL_FRONT + 0.58 * bodyLen);
+  const xPodTaper = 0.5 * (xWingTe + xBoomStart);
 
   const xBoomMid = xBoomStart + 0.52 * (effEnd - xBoomStart);
-  const xConeBase = Math.max(xBoomMid + 0.12, effEnd - 0.20);
+  const xConeBase = Math.max(xBoomMid + 0.12, effEnd - 0.22);
   const xConeMid = effEnd - 0.06;
   const xConeTip = effEnd;
 
-  const cabinHeight = Math.min(
-    1.52,
-    Math.max(0.56, 1.195 * (0.45 + 0.55 * rRatio)),
-  );
-  const zScale = cabinHeight / 1.195;
-  const zCabinRoof = 0.025;
-  const zCabinFloor = zCabinRoof - cabinHeight;
-  const zCabC = 0.5 * (zCabinRoof + zCabinFloor);
-  const rzCab = 0.5 * (zCabinRoof - zCabinFloor);
-  const rBoom = Math.max(0.065, R * 0.185);
+  const zScale = Math.min(1.45, Math.max(0.52, 0.45 + 0.55 * rRatio));
+  const rBoom = Math.max(0.075, R * 0.22);
+
+  const podStation = (
+    x: number,
+    ry: number,
+    zTop: number,
+    zBot: number,
+    boxiness: number,
+    zone: ZoneTag,
+  ): KeyStation => ({
+    x,
+    zCenter: 0.5 * (zTop + zBot),
+    ry,
+    rzTop: Math.max(0.02, 0.5 * (zTop - zBot)),
+    rzBot: Math.max(0.02, 0.5 * (zTop - zBot)),
+    boxiness,
+    zone,
+  });
 
   const keyStations: KeyStation[] = [
-    { x: X_COWL_FRONT, zCenter: -0.60, ry: R * 0.33, rzTop: 0.16 * zScale, rzBot: 0.18 * zScale, boxiness: 0.04, zone: 'nose' },
-    { x: xIntakeStart, zCenter: -0.61, ry: R * 0.54, rzTop: 0.19 * zScale, rzBot: 0.26 * zScale, boxiness: 0.12, zone: 'intake' },
-    { x: xIntakeEnd, zCenter: -0.61, ry: R * 0.64, rzTop: 0.22 * zScale, rzBot: 0.31 * zScale, boxiness: 0.18, zone: 'cowl' },
-    { x: xWindshieldBase, zCenter: -0.62, ry: R * 0.76, rzTop: 0.28 * zScale, rzBot: 0.39 * zScale, boxiness: 0.26, zone: 'windshield' },
-    { x: xCabinFront, zCenter: zCabC, ry: R * 1.00, rzTop: rzCab, rzBot: rzCab, boxiness: 0.38, zone: 'a_pillar' },
-    { x: xAPillarEnd, zCenter: zCabC, ry: R * 1.01, rzTop: rzCab, rzBot: rzCab, boxiness: 0.38, zone: 'cabin_front' },
-    { x: xDoorEnd, zCenter: zCabC, ry: R * 0.96, rzTop: rzCab * 0.97, rzBot: rzCab * 0.95, boxiness: 0.34, zone: 'c_pillar' },
-    { x: xPodShoulder, zCenter: -0.57, ry: R * 0.64, rzTop: 0.40 * zScale, rzBot: 0.36 * zScale, boxiness: 0.18, zone: 'tailboom' },
-    { x: xBoomStart, zCenter: -0.60, ry: rBoom * 1.22, rzTop: rBoom * 1.22, rzBot: rBoom * 1.22, boxiness: 0.0, zone: 'tailboom' },
-    { x: xBoomMid, zCenter: -0.60, ry: rBoom, rzTop: rBoom, rzBot: rBoom, boxiness: 0.0, zone: 'tailboom' },
-    { x: xConeBase, zCenter: -0.60, ry: rBoom * 0.78, rzTop: rBoom * 0.88, rzBot: rBoom * 0.80, boxiness: 0.0, zone: 'tailcone' },
-    { x: xConeMid, zCenter: -0.60, ry: rBoom * 0.48, rzTop: rBoom * 0.60, rzBot: rBoom * 0.54, boxiness: 0.0, zone: 'tailcone' },
+    { x: X_COWL_FRONT, zCenter: -0.52, ry: R * 0.35, rzTop: 0.16 * zScale, rzBot: 0.17 * zScale, boxiness: 0.04, zone: 'nose' },
+    { x: xIntakeStart, zCenter: -0.53, ry: R * 0.54, rzTop: 0.19 * zScale, rzBot: 0.24 * zScale, boxiness: 0.10, zone: 'intake' },
+    { x: xIntakeEnd, zCenter: -0.54, ry: R * 0.64, rzTop: 0.21 * zScale, rzBot: 0.29 * zScale, boxiness: 0.16, zone: 'cowl' },
+    { x: xWindshieldBase, zCenter: -0.57, ry: R * 0.78, rzTop: 0.24 * zScale, rzBot: 0.41 * zScale, boxiness: 0.24, zone: 'windshield' },
+    podStation(xCabinFront, R * 0.98, 0.015 * zScale, -1.03 * zScale, 0.44, 'a_pillar'),
+    podStation(xAPillarEnd, R * 0.99, 0.025 * zScale, -1.035 * zScale, 0.45, 'cabin_front'),
+    podStation(xCabinMid, R * 1.01, 0.072 * zScale, -1.04 * zScale, 0.48, 'cabin_front'),
+    podStation(xDoorGlassEnd, R * 0.93, 0.040 * zScale, -0.98 * zScale, 0.38, 'cabin_front'),
+    podStation(xDoorEnd, R * 0.90, 0.032 * zScale, -0.96 * zScale, 0.36, 'c_pillar'),
+    podStation(xWingTe, R * 0.66, -0.025, -0.84 * zScale, 0.22, 'omni_frame'),
+    podStation(xPodTaper, R * 0.36, -0.25, -0.73, 0.10, 'omni_frame'),
+    { x: xBoomStart, zCenter: -0.585, ry: rBoom * 1.06, rzTop: rBoom * 1.12, rzBot: rBoom * 1.06, boxiness: 0.0, zone: 'tailboom' },
+    { x: xBoomMid, zCenter: -0.595, ry: rBoom, rzTop: rBoom * 1.04, rzBot: rBoom, boxiness: 0.0, zone: 'tailboom' },
+    { x: xConeBase, zCenter: -0.60, ry: rBoom * 0.85, rzTop: rBoom * 0.94, rzBot: rBoom * 0.86, boxiness: 0.0, zone: 'tailcone' },
+    { x: xConeMid, zCenter: -0.60, ry: rBoom * 0.52, rzTop: rBoom * 0.62, rzBot: rBoom * 0.55, boxiness: 0.0, zone: 'tailcone' },
     { x: xConeTip, zCenter: -0.60, ry: 0.015, rzTop: 0.015, rzBot: 0.015, boxiness: 0.0, zone: 'tailcone' },
   ];
 
   return {
     presetId: 'velis_electro',
     keyStations,
-    subdivisions: [2, 2, 3, 5, 1, 6, 2, 3, 4, 7, 7, 3],
+    subdivisions: [2, 2, 3, 6, 1, 4, 4, 1, 3, 4, 4, 7, 7, 3, 2],
     xCabinFront,
     xOmniEnd: xDoorEnd,
     xOmniFrameEnd: xBoomStart,
     xConeBase,
-    xNoseGear: X_COWL_FRONT + 0.075 * bodyLen,
-    xMainGear: X_COWL_FRONT + 0.315 * bodyLen,
+    xNoseGear: X_COWL_FRONT + 0.115 * bodyLen,
+    xMainGear: xDoorEnd - 0.10,
     xTailGear: effEnd - 0.38,
     xStrutCabin: xCabinFront + 0.12,
     xExhaust: xIntakeEnd,
@@ -617,10 +651,55 @@ export function getFuselageAnchors(c: AircraftConfig): FuselageAnchors {
     };
   }
 
-  const mainWheelRadius =
-    presetId === 'velis_electro' ? 0.145 : MAIN_WHEEL_RADIUS;
-  const noseWheelRadius =
-    presetId === 'velis_electro' ? 0.118 : NOSE_WHEEL_RADIUS;
+  if (presetId === 'velis_electro') {
+    const noseWheelRadius = 0.115;
+    const mainWheelRadius = 0.145;
+    const mainBellyZ = mainGearSt.zCenter - mainGearSt.rzBot;
+    const zLocalFloor = Math.min(
+      noseBellyZ - 0.42,
+      mainBellyZ - 0.42,
+      noseSt.zCenter - 0.88,
+    );
+    const noseWheelX = Math.max(X_COWL_FRONT + 0.32, plan.xNoseGear - 0.16);
+    const noseWheelCenterPos: [number, number, number] = [
+      noseWheelX,
+      0.0,
+      zLocalFloor + noseWheelRadius,
+    ];
+    const mainCornerRight = evalSkinPoint(mainGearSt, -Math.PI * 0.26, 0.86);
+    const mainCornerLeft = evalSkinPoint(mainGearSt, Math.PI + Math.PI * 0.26, 0.86);
+    const mainWheelY = Math.max(0.74, mainGearSt.ry + 0.25);
+    const mainWheelX = plan.xMainGear + 0.14;
+
+    return {
+      presetId,
+      spinnerPos: [spinnerTipX, 0.0, noseSt.zCenter],
+      spinnerRadius,
+      spinnerLength,
+      spinnerExponent: plan.spinnerExponent,
+      propHubX,
+      intakeLeftPos,
+      intakeRightPos,
+      exhaustPos,
+      noseGearTopPos,
+      noseWheelCenterPos,
+      mainGearTopLeftPos: mainCornerLeft,
+      mainGearTopRightPos: mainCornerRight,
+      mainWheelLeftCenterPos: [mainWheelX, -mainWheelY, zLocalFloor + mainWheelRadius],
+      mainWheelRightCenterPos: [mainWheelX, mainWheelY, zLocalFloor + mainWheelRadius],
+      tailWheelPos: [plan.xTailGear, 0.0, tailGearSt.zCenter - tailGearSt.rzBot],
+      strutLowerLeftPos: strutLeft,
+      strutLowerRightPos: strutRight,
+      xCabinFront: plan.xCabinFront,
+      xOmniEnd: plan.xOmniEnd,
+      zLocalFloor,
+      mainWheelRadius,
+      noseWheelRadius,
+    };
+  }
+
+  const mainWheelRadius = MAIN_WHEEL_RADIUS;
+  const noseWheelRadius = NOSE_WHEEL_RADIUS;
 
   const noseWheelCenterPos: [number, number, number] = [
     plan.xNoseGear,
@@ -632,15 +711,10 @@ export function getFuselageAnchors(c: AircraftConfig): FuselageAnchors {
   const mainCornerRight = evalSkinPoint(mainGearSt, -Math.PI * 0.24, 0.86);
   const mainCornerLeft = evalSkinPoint(mainGearSt, Math.PI + Math.PI * 0.24, 0.86);
   const mainWheelY =
-    presetId === 'velis_electro'
-      ? Math.max(0.86, mainGearSt.ry + 0.32)
-      : presetId === 'sr22'
-        ? Math.max(1.26, mainGearSt.ry + 0.62)
-        : Math.max(1.18, mainGearSt.ry + 0.56);
-  const mainWheelX =
-    presetId === 'velis_electro'
-      ? plan.xMainGear + 0.08
-      : plan.xMainGear + 0.16;
+    presetId === 'sr22'
+      ? Math.max(1.26, mainGearSt.ry + 0.62)
+      : Math.max(1.18, mainGearSt.ry + 0.56);
+  const mainWheelX = plan.xMainGear + 0.16;
 
   return {
     presetId,
@@ -831,25 +905,36 @@ function classifyQuadMaterial(
   if (presetId === 'velis_electro') {
     if (zone === 'intake' && a >= 242 && a <= 298) return 5;
     if (zone === 'windshield') {
-      if (a >= 20 && a <= 160) return 1;
-      if ((a >= 15 && a < 20) || (a > 160 && a <= 165)) return 2;
+      if (a >= 18 && a <= 162) return 1;
+      if ((a >= 14 && a < 18) || (a > 162 && a <= 166)) return 2;
     }
     if (zone === 'a_pillar' || zone === 'c_pillar') {
-      if ((a >= 8 && a <= 64) || (a >= 116 && a <= 172)) return 2;
+      if (a <= 65 || a >= 352 || (a >= 115 && a <= 188)) return 2;
     }
     if (zone === 'cabin_front') {
-      if ((a >= 10 && a <= 60) || (a >= 120 && a <= 170)) return 1;
-      if ((a >= 6 && a < 10) || (a > 60 && a <= 65) || (a >= 115 && a < 120) || (a > 170 && a <= 174)) {
+      if (a <= 62 || a >= 354 || (a >= 118 && a <= 186)) return 1;
+      if (
+        (a > 62 && a <= 66) ||
+        (a >= 350 && a < 354) ||
+        (a >= 114 && a < 118) ||
+        (a > 186 && a <= 190)
+      ) {
         return 2;
       }
     }
-    // Pipistrel electric blue + green swoosh stripe along lower pod & tailboom
+    // Pipistrel electric blue + teal + green horizontal-sweeping side stripe along pod & boom
     if (zone !== 'nose') {
-      const swooshLift = zone === 'tailboom' ? xFracInTail * 18.0 : 0.0;
+      let centerAng = -19.0;
+      if (zone === 'omni_frame') {
+        const tPod = Math.min(1, Math.max(0, (xNormBody - 0.355) / 0.21));
+        centerAng = -19.0 + tPod * 17.0;
+      } else if (zone === 'tailboom') {
+        centerAng = -2.0 + xFracInTail * 14.0;
+      }
       for (const sAng of [aRight, aLeft]) {
-        if (sAng >= -8.0 + swooshLift && sAng <= -3.5 + swooshLift) return 3;
-        if (sAng >= -21.0 + swooshLift && sAng < -8.0 + swooshLift) return 2;
-        if (sAng > -3.5 + swooshLift && sAng <= 0.5 + swooshLift) return 4;
+        if (sAng >= centerAng - 7.5 && sAng < centerAng - 0.5) return 2;
+        if (sAng >= centerAng - 0.5 && sAng < centerAng + 3.0) return 4;
+        if (sAng >= centerAng + 3.0 && sAng <= centerAng + 6.5) return 3;
       }
     }
     return 0;

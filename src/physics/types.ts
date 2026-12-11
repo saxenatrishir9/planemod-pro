@@ -264,6 +264,31 @@ export interface VlmOutput {
   is_stalled: boolean;
 }
 
+export type GuardrailSeverity = 'critical' | 'warning';
+
+export type GuardrailId =
+  | 'WINGTIP_GROUND_STRIKE'
+  | 'FLAP_GROUND_STRIKE'
+  | 'PROP_GROUND_STRIKE'
+  | 'DETACHED_GEOMETRY'
+  | 'FLAP_OVERSPEED'
+  | 'STRUCTURAL_AR_LIMIT'
+  | 'TAILSTRIKE_RISK'
+  | 'OVER_STABLE'
+  | 'LOW_YAW_STABILITY'
+  | 'SPIRAL_INSTABILITY'
+  | 'COMPRESSIBILITY_REGIME'
+  | 'FUEL_VOLUME_EXCEEDED';
+
+export interface DesignGuardrail {
+  id: GuardrailId;
+  severity: GuardrailSeverity;
+  title: string;
+  detail: string;
+  metricSi?: number;
+  metricKind?: 'length' | 'airspeed' | 'angle' | 'percent' | 'mass' | 'ratio';
+}
+
 export interface SolverOutput {
   atmosphere: AtmosphereState;
   wing: WingDerivedGeometry;
@@ -305,6 +330,7 @@ export interface SolverOutput {
   is_stalled: boolean;
   is_unstable: boolean;
   is_power_insufficient: boolean;
+  guardrails: DesignGuardrail[];
 }
 
 export interface DragPolarPoint {

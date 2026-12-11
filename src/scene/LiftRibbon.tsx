@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { getAirframeVerticalOffsets } from '../physics/empirical.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
+import { getWingTipDroopOffsetZ } from './wingGeometry.ts';
 
 function liftRatioToColor(ratio: number, target: THREE.Color): void {
   // Cyan (low cl) -> Emerald -> Amber -> Red (cl >= cl_max_section stall zone)
@@ -84,7 +85,7 @@ export function LiftRibbon() {
       const st = stations[i];
       const eta = Math.min(1.0, Math.abs(st.y) / Math.max(halfSpan, 1e-6));
       const xQc = xQcRoot + eta * (xQcTip - xQcRoot);
-      const zQc = zWingRoot + eta * wing.z_tip;
+      const zQc = zWingRoot + eta * wing.z_tip + getWingTipDroopOffsetZ(config, eta);
       const zBase = zQc + 0.065 * st.chord;
       const zTop = zBase + st.cl * heightScale;
 

@@ -169,6 +169,25 @@ function appendHorizontalBay(
   }
 }
 
+const VELIS_DROOP_START_ETA = 0.905;
+
+/**
+ * Downward wingtip droop Z-offset [m] over the outer ~9.5% span for Pipistrel Velis Electro.
+ * Returns 0 for all other presets.
+ */
+export function getWingTipDroopOffsetZ(c: AircraftConfig, eta: number): number {
+  if ((c.presetId ?? 'c172s') !== 'velis_electro' || eta <= VELIS_DROOP_START_ETA) {
+    return 0.0;
+  }
+  const wd = wingDerived(c);
+  const droopMax = Math.min(0.28, Math.max(0.18, wd.c_t * 0.4));
+  const t = Math.min(
+    1.0,
+    Math.max(0.0, (eta - VELIS_DROOP_START_ETA) / (1.0 - VELIS_DROOP_START_ETA)),
+  );
+  return -droopMax * Math.pow(t, 1.55);
+}
+
 function appendRoundedTipStations(
   baseTip: LoftSection,
   signY: number,
@@ -195,9 +214,9 @@ function appendRoundedTipStations(
   }
 
   if (presetId === 'velis_electro') {
-    // Pipistrel downward-drooped swept composite wingtip
+    // Continue Pipistrel downward-drooped swept composite wingtip cap smoothly
     const steps = [0.3, 0.62, 0.86, 1.0];
-    const droopZ = Math.min(0.17, baseTip.chord * 0.25);
+    const droopZ = Math.min(0.09, baseTip.chord * 0.14);
     for (const t of steps) {
       const chordScale = Math.sqrt(Math.max(0.08, 1.0 - t * t * 0.91));
       const newChord = baseTip.chord * chordScale;
@@ -205,7 +224,7 @@ function appendRoundedTipStations(
       res.push({
         xLe: baseTip.xLe + xShift,
         y: baseTip.y + signY * tipExtension * t,
-        z: baseTip.z - droopZ * Math.pow(t, 1.45),
+        z: baseTip.z - droopZ * Math.pow(t, 1.3),
         chord: newChord,
       });
     }
@@ -266,8 +285,9 @@ export function getWingTipNavLightPos(
   const x = wd.x_le_tip + 0.28 * wd.c_t;
   let zTipOff = 0.008;
   if (presetId === 'sr22') zTipOff = Math.min(0.16, wd.c_t * 0.2) * 0.72;
-  else if (presetId === 'velis_electro') zTipOff = -Math.min(0.17, wd.c_t * 0.25) * 0.72;
-  else if (presetId === 'ask21') zTipOff = 0.015;
+  else if (presetId === 'velis_electro') {
+    zTipOff = getWingTipDroopOffsetZ(c, 0.99) - Math.min(0.09, wd.c_t * 0.14) * 0.55;
+  } else if (presetId === 'ask21') zTipOff = 0.015;
   const z = zWingRoot + wd.z_tip + zTipOff;
   return [x, y, z];
 }
@@ -610,13 +630,15 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
       true,
     );
 
-    // 4. Aileron cutout forward wing box (etaMidEnd -> 0.95, chord 0..0.77)
+    const etaAilEnd = presetId === 'velis_electro' ? 0.9 : 0.95;
+
+    // 4. Aileron cutout forward wing box (etaMidEnd -> etaAilEnd, chord 0..0.77)
     appendHorizontalBay(
       wingPos,
       wingIdx,
       [
         wingSectionAtEta(c, wd, etaMidEnd, signY),
-        wingSectionAtEta(c, wd, 0.95, signY),
+        wingSectionAtEta(c, wd, etaAilEnd, signY),
       ],
       aileronForwardLoop,
       true,
@@ -624,10 +646,19 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
       false,
     );
 
-    // 5. Wingtip bay + preset-authentic rounded/cuffed/drooped tip bow (eta 0.95 -> 1.00)
+    // 5. Wingtip bay + preset-authentic rounded/cuffed/drooped tip bow (etaAilEnd -> 1.00)
+    const tipBaseSec = wingSectionAtEta(
+      c,
+      wd,
+      0.985,
+      signY,
+      getWingTipDroopOffsetZ(c, 0.985),
+    );
     const tipBase: LoftSection = {
-      ...wingSectionAtEta(c, wd, 0.985, signY),
+      xLe: tipBaseSec.xLe,
       y: signY * (halfSpan - tipExt * 0.35),
+      z: tipBaseSec.z + (tipBaseSec.zOffset ?? 0),
+      chord: tipBaseSec.chord,
     };
     if (presetId === 'ask21') {
       const tipSplitSec = wingSectionAtEta(c, wd, 0.962, signY);
@@ -645,6 +676,23 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
         tipAccIdx,
         [
           tipSplitSec,
+          tipBase,
+          ...appendRoundedTipStations(tipBase, signY, tipExt, presetId),
+        ],
+        fullLoop,
+        true,
+        true,
+        true,
+      );
+    } else if (presetId === 'velis_electro') {
+      const droopStations = [0.9, 0.925, 0.95, 0.975].map((eta) =>
+        wingSectionAtEta(c, wd, eta, signY, getWingTipDroopOffsetZ(c, eta)),
+      );
+      appendHorizontalBay(
+        wingPos,
+        wingIdx,
+        [
+          ...droopStations,
           tipBase,
           ...appendRoundedTipStations(tipBase, signY, tipExt, presetId),
         ],
@@ -712,13 +760,13 @@ export function buildMainWingBundle(c: AircraftConfig): MainWingGeometryBundle {
       );
     }
 
-    // 7. Outboard Aileron (etaMidEnd+0.005 -> 0.945)
+    // 7. Outboard Aileron (etaMidEnd+0.005 -> etaAilEnd-0.005)
     appendHorizontalBay(
       ailPos,
       ailIdx,
       [
         wingSectionAtEta(c, wd, etaMidEnd + 0.005, signY),
-        wingSectionAtEta(c, wd, 0.945, signY),
+        wingSectionAtEta(c, wd, etaAilEnd - 0.005, signY),
       ],
       aileronLoop,
       true,
@@ -887,6 +935,7 @@ export function getTailBoundsX(c: AircraftConfig): {
 
 export interface VTailGeometryBundle {
   vFinGeo: THREE.BufferGeometry;
+  vFinAccentGeo: THREE.BufferGeometry | null;
   rudderGeo: THREE.BufferGeometry;
   rudderAccentGeo: THREE.BufferGeometry | null;
   ventralFinGeo: THREE.BufferGeometry | null;
@@ -964,6 +1013,8 @@ export function buildVTailBundle(c: AircraftConfig): VTailGeometryBundle {
 
   const vPos: number[] = [];
   const vIdx: number[] = [];
+  const vAccPos: number[] = [];
+  const vAccIdx: number[] = [];
   const rPos: number[] = [];
   const rIdx: number[] = [];
   const rAccPos: number[] = [];
@@ -975,22 +1026,41 @@ export function buildVTailBundle(c: AircraftConfig): VTailGeometryBundle {
   const xDorsalStart = xLeVRoot - (presetId === 'ask21' || presetId === 'velis_electro' ? 0.52 : 0.82);
   const knee = finAt(0.28);
   const lowerFinHingeX = xLeVRoot + 0.61 * cVRoot;
-  appendVerticalLoft(
-    vPos,
-    vIdx,
-    [
-      { xLe: xDorsalStart, z: zRoot - 0.04, chord: (lowerFinHingeX - xDorsalStart) / 0.61 },
-      knee,
-    ],
-    finFwdLoop,
-    false,
-    false,
-    false,
-  );
-
-  // 2. Main forward stabilizer box (etaV 0.28 -> 0.84)
   const topHinge = finAt(0.84);
-  appendVerticalLoft(vPos, vIdx, [knee, topHinge], finFwdLoop, false, true, false);
+  if (presetId === 'velis_electro') {
+    // Navy lower stabilizer + dorsal block (etaV 0 -> 0.44), white upper fin (etaV 0.44 -> 0.84)
+    const finSplit = finAt(0.44);
+    appendVerticalLoft(
+      vAccPos,
+      vAccIdx,
+      [
+        { xLe: xDorsalStart, z: zRoot - 0.04, chord: (lowerFinHingeX - xDorsalStart) / 0.61 },
+        knee,
+      ],
+      finFwdLoop,
+      false,
+      false,
+      false,
+    );
+    appendVerticalLoft(vAccPos, vAccIdx, [knee, finSplit], finFwdLoop, false, true, false);
+    appendVerticalLoft(vPos, vIdx, [finSplit, topHinge], finFwdLoop, true, true, false);
+  } else {
+    appendVerticalLoft(
+      vPos,
+      vIdx,
+      [
+        { xLe: xDorsalStart, z: zRoot - 0.04, chord: (lowerFinHingeX - xDorsalStart) / 0.61 },
+        knee,
+      ],
+      finFwdLoop,
+      false,
+      false,
+      false,
+    );
+
+    // 2. Main forward stabilizer box (etaV 0.28 -> 0.84)
+    appendVerticalLoft(vPos, vIdx, [knee, topHinge], finFwdLoop, false, true, false);
+  }
 
   // 3. Forward upper tip fairing ahead of horn balance (etaV 0.84 -> 0.98)
   const hornCapSec = finAt(0.98);
@@ -1001,7 +1071,7 @@ export function buildVTailBundle(c: AircraftConfig): VTailGeometryBundle {
   const rudBot = finAt(0.06);
   const rudTop = finAt(0.84);
   const accEta =
-    presetId === 'ask21' ? 0.44 : presetId === 'velis_electro' ? 0.38 : 0.06;
+    presetId === 'ask21' ? 0.44 : presetId === 'velis_electro' ? 0.48 : 0.06;
   if (accEta > 0.06) {
     const rudMid = finAt(accEta);
     appendVerticalLoft(
@@ -1059,18 +1129,18 @@ export function buildVTailBundle(c: AircraftConfig): VTailGeometryBundle {
     true,
   );
 
-  // 6. Ventral tail bumper / skid fin beneath Velis Electro tailboom
+  // 6. Ventral tail bumper / skid fin neatly attached beneath Velis Electro tailboom
   if (presetId === 'velis_electro') {
-    const ventDepth = Math.min(0.22, c.v_span_m * 0.16);
+    const ventDepth = Math.min(0.14, c.v_span_m * 0.11);
     const ventTop = {
-      xLe: xLeVRoot + 0.08 * cVRoot,
-      z: zRoot + 0.02,
-      chord: cVRoot * 0.76,
+      xLe: xLeVRoot + 0.12 * cVRoot,
+      z: zRoot + 0.03,
+      chord: cVRoot * 0.72,
     };
     const ventBot = {
-      xLe: xLeVRoot + 0.26 * cVRoot,
+      xLe: xLeVRoot + 0.30 * cVRoot,
       z: zRoot - ventDepth,
-      chord: cVRoot * 0.42,
+      chord: cVRoot * 0.38,
     };
     appendVerticalLoft(
       ventralPos,
@@ -1093,6 +1163,7 @@ export function buildVTailBundle(c: AircraftConfig): VTailGeometryBundle {
 
   return {
     vFinGeo: makeGeo(vPos, vIdx),
+    vFinAccentGeo: vAccPos.length > 0 ? makeGeo(vAccPos, vAccIdx) : null,
     rudderGeo: makeGeo(rPos, rIdx),
     rudderAccentGeo: rAccPos.length > 0 ? makeGeo(rAccPos, rAccIdx) : null,
     ventralFinGeo: ventralPos.length > 0 ? makeGeo(ventralPos, ventralIdx) : null,
@@ -1231,6 +1302,9 @@ export function buildControlSurfaceSeamsGeometry(
   const { etaFlapIn, etaFlapOut, etaMidEnd, xiFlapHinge } =
     computeWingControlLayout(c);
 
+  const presetId: PresetId = c.presetId ?? 'c172s';
+  const etaAilOut = presetId === 'velis_electro' ? 0.895 : 0.945;
+
   for (const signY of [-1, 1]) {
     // Flap hinge groove (xi = xiFlapHinge - 0.005, eta = etaFlapIn..etaFlapOut)
     const [fx0, fy0, fz0] = wingPt(
@@ -1247,9 +1321,9 @@ export function buildControlSurfaceSeamsGeometry(
     );
     pushSeg(fx0, fy0, fz0, fx1, fy1, fz1);
 
-    // Aileron hinge groove (xi = 0.775, eta = etaMidEnd..0.95)
+    // Aileron hinge groove (xi = 0.775, eta = etaMidEnd..etaAilOut)
     const [ax0, ay0, az0] = wingPt(etaMidEnd + 0.005, signY, 0.775, 0.033);
-    const [ax1, ay1, az1] = wingPt(0.945, signY, 0.775, 0.033);
+    const [ax1, ay1, az1] = wingPt(etaAilOut, signY, 0.775, 0.033);
     pushSeg(ax0, ay0, az0, ax1, ay1, az1);
   }
 

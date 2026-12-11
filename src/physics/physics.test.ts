@@ -832,3 +832,112 @@ describe('PlaneMod Pro v2.0 Fleet Presets, Layout & Power Curve High-Speed Sweep
     expect(AIRCRAFT_PRESETS.velis_electro.config.fuselage_diameter_m).toBe(1.08);
   });
 });
+
+describe('Real-world physical feasibility & design guardrails', () => {
+  it('triggers zero guardrail violations across all 4 stock fleet presets', () => {
+    for (const id of PRESET_IDS) {
+      const preset = AIRCRAFT_PRESETS[id];
+      const out = analyze(preset.config, preset.flight);
+      expect(out.guardrails).toEqual([]);
+      expect(out.is_stalled).toBe(false);
+      expect(out.is_unstable).toBe(false);
+    }
+  });
+
+  it('triggers WINGTIP_GROUND_STRIKE and SPIRAL_INSTABILITY on low-wing SR22 at -9 deg dihedral', () => {
+    const sr22 = AIRCRAFT_PRESETS.sr22;
+    const out = analyze(
+      { ...sr22.config, wingMount: 'low', dihedral_deg: -9.0 },
+      sr22.flight,
+    );
+    const ids = out.guardrails.map((g) => g.id);
+    expect(ids).toContain('WINGTIP_GROUND_STRIKE');
+    expect(ids).toContain('SPIRAL_INSTABILITY');
+    const tipStrike = out.guardrails.find((g) => g.id === 'WINGTIP_GROUND_STRIKE');
+    expect(tipStrike?.severity).toBe('critical');
+    expect(tipStrike?.metricSi).toBeLessThan(0.1);
+  });
+
+  it('triggers FLAP_OVERSPEED when 30 deg flaps are deployed at 120 kt', () => {
+    const out = analyze(
+      { ...C172S_BASELINE_CONFIG, flapDeflectionDeg: 30.0 },
+      { ...C172S_BASELINE_FLIGHT, altitude_m: 0.0, airspeed_ms: 120.0 / 1.9438444924406046 },
+    );
+    const overspeed = out.guardrails.find((g) => g.id === 'FLAP_OVERSPEED');
+    expect(overspeed).toBeDefined();
+    expect(overspeed?.severity).toBe('critical');
+  });
+
+  it('triggers DETACHED_GEOMETRY when wing or tail extends beyond fuselage length', () => {
+    const tailPast = analyze(
+      { ...C172S_BASELINE_CONFIG, h_arm_m: 8.5 },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(tailPast.guardrails.map((g) => g.id)).toContain('DETACHED_GEOMETRY');
+
+    const wingPast = analyze(
+      { ...C172S_BASELINE_CONFIG, x_le_root_m: 5.5, fuselage_length_m: 6.0 },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(wingPast.guardrails.map((g) => g.id)).toContain('DETACHED_GEOMETRY');
+  });
+
+  it('triggers STRUCTURAL_AR_LIMIT at AR = 40 aluminum', () => {
+    // span = 20 m, area = 10 m^2 -> AR = 40
+    const out = analyze(
+      { ...C172S_BASELINE_CONFIG, span_m: 20.0, area_m2: 10.0, material: 'aluminum' },
+      C172S_BASELINE_FLIGHT,
+    );
+    const arAlert = out.guardrails.find((g) => g.id === 'STRUCTURAL_AR_LIMIT');
+    expect(arAlert).toBeDefined();
+    expect(arAlert?.severity).toBe('critical');
+    expect(arAlert?.metricSi).toBeCloseTo(40.0, 4);
+  });
+
+  it('triggers remaining clearance, stability, compressibility, and fuel volume guardrails appropriately', () => {
+    // FLAP_GROUND_STRIKE: low wing, negative dihedral, huge Fowler flap deflection
+    const sr22 = AIRCRAFT_PRESETS.sr22;
+    const flapStrike = analyze(
+      {
+        ...sr22.config,
+        flapType: 'fowler',
+        flapDeflectionDeg: 40.0,
+        flapChordRatio: 0.35,
+        flapSpanFraction: 0.7,
+        dihedral_deg: -7.5,
+      },
+      sr22.flight,
+    );
+    expect(flapStrike.guardrails.map((g) => g.id)).toContain('FLAP_GROUND_STRIKE');
+
+    // PROP_GROUND_STRIKE: excessive engine power scaling prop radius below FAR 23 0.18 m
+    const propStrike = analyze(
+      { ...C172S_BASELINE_CONFIG, max_power_sl_w: 600000.0 },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(propStrike.guardrails.map((g) => g.id)).toContain('PROP_GROUND_STRIKE');
+
+    // TAILSTRIKE_RISK: stretched fuselage behind mains reducing rotation clearance < 9 deg
+    const tailStrike = analyze(
+      { ...C172S_BASELINE_CONFIG, fuselage_length_m: 15.0 },
+      C172S_BASELINE_FLIGHT,
+    );
+    expect(tailStrike.guardrails.map((g) => g.id)).toContain('TAILSTRIKE_RISK');
+
+    // OVER_STABLE + LOW_YAW_STABILITY + FUEL_VOLUME_EXCEEDED + COMPRESSIBILITY_REGIME
+    const multiWarn = analyze(
+      {
+        ...C172S_BASELINE_CONFIG,
+        x_cg_m: 1.4,
+        v_area_m2: 0.4,
+        fuel_mass_kg: 580.0,
+      },
+      { ...C172S_BASELINE_FLIGHT, altitude_m: 10000.0, airspeed_ms: 170.0 },
+    );
+    const multiIds = multiWarn.guardrails.map((g) => g.id);
+    expect(multiIds).toContain('OVER_STABLE');
+    expect(multiIds).toContain('LOW_YAW_STABILITY');
+    expect(multiIds).toContain('FUEL_VOLUME_EXCEEDED');
+    expect(multiIds).toContain('COMPRESSIBILITY_REGIME');
+  });
+});

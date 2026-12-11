@@ -296,6 +296,25 @@ function TricycleLandingGear({ anchors }: { anchors: FuselageAnchors }) {
   );
 }
 
+function buildSr22TeardropPantGeometry(noseWheelRadius: number): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = [];
+  const steps = 24;
+  const xFront = -0.24;
+  const length = 0.64; // [-0.24 .. +0.40]: rounded front into sleek horizontal teardrop tail
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const xLocal = xFront + t * length;
+    const r =
+      noseWheelRadius * 1.03 * Math.sin(Math.PI * Math.pow(t, 0.6));
+    pts.push(new THREE.Vector2(Math.max(0.0, r), xLocal));
+  }
+  const geom = new THREE.LatheGeometry(pts, 24);
+  geom.rotateZ(-Math.PI / 2);
+  geom.scale(1.0, 0.68, 1.02);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function Sr22FairedGear({ anchors }: { anchors: FuselageAnchors }) {
   const {
     noseGearTopPos,
@@ -308,8 +327,15 @@ function Sr22FairedGear({ anchors }: { anchors: FuselageAnchors }) {
     noseWheelRadius,
   } = anchors;
 
-  const { leftMainStrut, rightMainStrut, noseStrut } = useMemo(
-    () => ({
+  const { leftMainStrut, rightMainStrut, noseStrut, nosePantGeo } = useMemo(() => {
+    const endX = noseWheelCenterPos[0] + 0.095;
+    const endZ = noseWheelCenterPos[2] + 0.05;
+    const topZ = noseGearTopPos[2] + 0.02;
+    const dz = Math.max(0.35, topZ - endZ);
+    // Clean, straight ~37 deg forward-raked diagonal tubular strut exiting under the firewall
+    const topX = endX + Math.min(0.75, Math.max(0.28, dz * 0.75));
+
+    return {
       leftMainStrut: buildStrutGeometry(
         mainGearTopLeftPos,
         [
@@ -333,34 +359,32 @@ function Sr22FairedGear({ anchors }: { anchors: FuselageAnchors }) {
         1.75,
       ),
       noseStrut: buildStrutGeometry(
-        noseGearTopPos,
-        [
-          noseWheelCenterPos[0],
-          noseWheelCenterPos[1],
-          noseWheelCenterPos[2] + 0.06,
-        ],
-        0.028,
-        0.024,
-        1.3,
+        [topX, noseGearTopPos[1], topZ],
+        [endX, noseWheelCenterPos[1], endZ],
+        0.027,
+        0.022,
+        1.35,
       ),
-    }),
-    [
-      mainGearTopLeftPos,
-      mainGearTopRightPos,
-      mainWheelLeftCenterPos,
-      mainWheelRightCenterPos,
-      noseGearTopPos,
-      noseWheelCenterPos,
-    ],
-  );
+      nosePantGeo: buildSr22TeardropPantGeometry(noseWheelRadius),
+    };
+  }, [
+    mainGearTopLeftPos,
+    mainGearTopRightPos,
+    mainWheelLeftCenterPos,
+    mainWheelRightCenterPos,
+    noseGearTopPos,
+    noseWheelCenterPos,
+    noseWheelRadius,
+  ]);
 
   useEffect(
     () => () => {
       leftMainStrut.dispose();
       rightMainStrut.dispose();
       noseStrut.dispose();
+      nosePantGeo.dispose();
     },
-    [leftMainStrut, rightMainStrut, noseStrut],
+    [leftMainStrut, rightMainStrut, noseStrut, nosePantGeo],
   );
 
   const mainWheels: Array<{ side: -1 | 1; center: [number, number, number] }> = [
@@ -400,11 +424,14 @@ function Sr22FairedGear({ anchors }: { anchors: FuselageAnchors }) {
         </group>
       ))}
 
-      {/* Nose teardrop wheel pant */}
+      {/* Sleek elongated horizontal teardrop nose wheel pant */}
       <group position={noseWheelCenterPos}>
-        <mesh position={[0.03, 0, 0.025]} scale={[2.35, 0.72, 1.0]} castShadow>
-          <sphereGeometry args={[noseWheelRadius * 0.96, 18, 12]} />
+        <mesh geometry={nosePantGeo} position={[0, 0, 0.028]} castShadow>
           <meshStandardMaterial color="#f1f5f9" metalness={0.14} roughness={0.22} />
+        </mesh>
+        <mesh position={[0.04, 0, 0.042]} scale={[2.15, 0.71, 0.2]}>
+          <sphereGeometry args={[noseWheelRadius * 0.96, 14, 10]} />
+          <meshStandardMaterial color="#1d4ed8" metalness={0.32} roughness={0.24} />
         </mesh>
         <mesh castShadow>
           <cylinderGeometry
@@ -491,32 +518,34 @@ function VelisBareGear({ anchors }: { anchors: FuselageAnchors }) {
     noseWheelRadius,
   } = anchors;
 
+  const forkCrownZ = noseWheelRadius + 0.025;
+
   const { leftMainStrut, rightMainStrut, noseStrut } = useMemo(
     () => ({
       leftMainStrut: buildStrutGeometry(
         mainGearTopLeftPos,
         mainWheelLeftCenterPos,
-        0.026,
-        0.018,
-        1.65,
+        0.036,
+        0.024,
+        2.1,
       ),
       rightMainStrut: buildStrutGeometry(
         mainGearTopRightPos,
         mainWheelRightCenterPos,
-        0.026,
-        0.018,
-        1.65,
+        0.036,
+        0.024,
+        2.1,
       ),
       noseStrut: buildStrutGeometry(
         noseGearTopPos,
         [
           noseWheelCenterPos[0],
           noseWheelCenterPos[1],
-          noseWheelCenterPos[2] + 0.08,
+          noseWheelCenterPos[2] + forkCrownZ,
         ],
+        0.028,
         0.022,
-        0.018,
-        1.1,
+        1.35,
       ),
     }),
     [
@@ -526,6 +555,7 @@ function VelisBareGear({ anchors }: { anchors: FuselageAnchors }) {
       mainWheelRightCenterPos,
       noseGearTopPos,
       noseWheelCenterPos,
+      forkCrownZ,
     ],
   );
 
@@ -540,45 +570,64 @@ function VelisBareGear({ anchors }: { anchors: FuselageAnchors }) {
 
   return (
     <group>
+      {/* Stout white-painted composite main gear legs */}
       <mesh geometry={leftMainStrut} castShadow>
-        <meshStandardMaterial color="#f8fafc" metalness={0.18} roughness={0.26} />
+        <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.24} />
       </mesh>
       <mesh geometry={rightMainStrut} castShadow>
-        <meshStandardMaterial color="#f8fafc" metalness={0.18} roughness={0.26} />
-      </mesh>
-      <mesh geometry={noseStrut} castShadow>
-        <meshStandardMaterial color="#cbd5e1" metalness={0.55} roughness={0.28} />
+        <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.24} />
       </mesh>
 
+      {/* Short, stout white-painted angled nose strut */}
+      <mesh geometry={noseStrut} castShadow>
+        <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.24} />
+      </mesh>
+
+      {/* Compact bare exposed main tires */}
       {[mainWheelLeftCenterPos, mainWheelRightCenterPos].map((wheel, idx) => (
         <group key={idx} position={wheel}>
           <mesh castShadow>
             <cylinderGeometry
-              args={[mainWheelRadius, mainWheelRadius, 0.085, 20]}
+              args={[mainWheelRadius, mainWheelRadius, 0.09, 20]}
             />
             <meshStandardMaterial color="#111827" roughness={0.85} />
           </mesh>
           <mesh>
-            <cylinderGeometry args={[0.074, 0.074, 0.092, 16]} />
+            <cylinderGeometry args={[0.072, 0.072, 0.096, 16]} />
             <meshStandardMaterial color="#cbd5e1" metalness={0.72} roughness={0.28} />
+          </mesh>
+          <mesh>
+            <cylinderGeometry args={[0.024, 0.024, 0.106, 12]} />
+            <meshStandardMaterial color="#475569" metalness={0.68} roughness={0.32} />
           </mesh>
         </group>
       ))}
 
+      {/* White-painted nose wheel fork + compact bare exposed nose tire */}
       <group position={noseWheelCenterPos}>
-        <mesh position={[0, 0, 0.05]}>
-          <boxGeometry args={[0.032, 0.11, 0.024]} />
-          <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.35} />
+        <mesh position={[0, 0, forkCrownZ]} castShadow>
+          <boxGeometry args={[0.044, 0.114, 0.028]} />
+          <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.26} />
         </mesh>
+        {[-0.049, 0.049].map((fy) => (
+          <mesh key={fy} position={[0, fy, forkCrownZ * 0.5]} castShadow>
+            <boxGeometry args={[0.036, 0.016, forkCrownZ + 0.008]} />
+            <meshStandardMaterial color="#f8fafc" metalness={0.14} roughness={0.26} />
+          </mesh>
+        ))}
         <mesh castShadow>
           <cylinderGeometry
-            args={[noseWheelRadius, noseWheelRadius, 0.072, 18]}
+            args={[noseWheelRadius, noseWheelRadius, 0.072, 20]}
           />
           <meshStandardMaterial color="#111827" roughness={0.85} />
         </mesh>
         <mesh>
-          <cylinderGeometry args={[0.06, 0.06, 0.08, 14]} />
+          <cylinderGeometry args={[0.056, 0.056, 0.078, 16]} />
           <meshStandardMaterial color="#cbd5e1" metalness={0.72} roughness={0.28} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.02, 0.02, 0.116, 12]} />
+          <meshStandardMaterial color="#475569" metalness={0.68} roughness={0.32} />
         </mesh>
       </group>
     </group>
@@ -719,7 +768,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     ],
   );
 
-  const { vFinGeo, rudderGeo, rudderAccentGeo, ventralFinGeo } = useMemo(
+  const { vFinGeo, vFinAccentGeo, rudderGeo, rudderAccentGeo, ventralFinGeo } = useMemo(
     () => buildVTailBundle(config),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -908,6 +957,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   useEffect(() => () => elevatorsGeo.dispose(), [elevatorsGeo]);
   useEffect(() => () => trimTabGeo.dispose(), [trimTabGeo]);
   useEffect(() => () => vFinGeo.dispose(), [vFinGeo]);
+  useEffect(() => () => vFinAccentGeo?.dispose(), [vFinAccentGeo]);
   useEffect(() => () => rudderGeo.dispose(), [rudderGeo]);
   useEffect(() => () => rudderAccentGeo?.dispose(), [rudderAccentGeo]);
   useEffect(() => () => ventralFinGeo?.dispose(), [ventralFinGeo]);
@@ -978,7 +1028,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         }
       : presetId === 'velis_electro'
         ? {
-            tipRadius: 0.82,
+            tipRadius: 0.69,
             scimitar: true,
             spinnerColor: '#f8fafc',
             spinnerMetalness: 0.18,
@@ -998,7 +1048,7 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     presetId === 'ask21'
       ? '#ea580c'
       : presetId === 'velis_electro'
-        ? '#0284c7'
+        ? '#0891b2'
         : '#e2e8f0';
 
   return (
@@ -1053,6 +1103,11 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       <mesh geometry={vFinGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#f1f5f9" metalness={0.14} roughness={0.26} />
       </mesh>
+      {vFinAccentGeo && (
+        <mesh geometry={vFinAccentGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#0f294a" metalness={0.24} roughness={0.26} />
+        </mesh>
+      )}
       <mesh geometry={rudderGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#e2e8f0" metalness={0.16} roughness={0.28} />
       </mesh>
