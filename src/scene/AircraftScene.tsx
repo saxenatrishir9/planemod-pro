@@ -5,12 +5,13 @@ import {
   Line,
   OrbitControls,
 } from '@react-three/drei';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { PresetId } from '../physics/types.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { useIsTouchDevice } from '../ui/useDeviceFlags.ts';
+import { FlightEnvironment } from './FlightEnvironment.tsx';
 import {
   buildFuselageGeometry,
   buildPropBladeGeometry,
@@ -26,6 +27,10 @@ import {
 } from './fuselageGeometry.ts';
 import { LiftRibbon } from './LiftRibbon.tsx';
 import {
+  computePropellerDisplayState,
+  getPropVisualSpec,
+} from './propellerModel.ts';
+import {
   buildControlSurfaceSeamsGeometry,
   buildHTailBundle,
   buildMainWingBundle,
@@ -38,6 +43,8 @@ import {
 function PropellerAssembly({
   anchors,
   spinEnabled,
+  omegaRadPerSec,
+  twistOffsetRad,
   propBlades,
   tipRadius,
   scimitar,
@@ -48,6 +55,8 @@ function PropellerAssembly({
 }: {
   anchors: FuselageAnchors;
   spinEnabled: boolean;
+  omegaRadPerSec: number;
+  twistOffsetRad: number;
   propBlades: number;
   tipRadius: number;
   scimitar: boolean;
@@ -94,7 +103,7 @@ function PropellerAssembly({
 
   useFrame((_, delta) => {
     if (spinEnabled && rotorRef.current) {
-      rotorRef.current.rotation.x += delta * 26.0;
+      rotorRef.current.rotation.x += Math.min(delta, 0.05) * omegaRadPerSec;
     }
   });
 
@@ -129,13 +138,15 @@ function PropellerAssembly({
 
       <group ref={rotorRef} position={[relHubX, 0, 0]}>
         {bladeAngles.map((ang) => (
-          <mesh
-            key={ang}
-            geometry={bladeGeo}
-            material={bladeMaterials}
-            rotation={[ang, 0, 0]}
-            castShadow
-          />
+          <group key={ang} rotation={[ang, 0, 0]}>
+            {/* Twist blade cleanly around its radial/spanwise +Z axis inside hub */}
+            <mesh
+              geometry={bladeGeo}
+              material={bladeMaterials}
+              rotation={[0, 0, twistOffsetRad]}
+              castShadow
+            />
+          </group>
         ))}
       </group>
     </group>
@@ -214,7 +225,7 @@ function TricycleLandingGear({ anchors }: { anchors: FuselageAnchors }) {
         <meshStandardMaterial color="#cbd5e1" metalness={0.62} roughness={0.28} />
       </mesh>
 
-      {/* Main wheels, boarding steps, brakes & wheel chocks */}
+      {/* Main wheels, boarding steps & brakes */}
       {mainSides.map(({ side, top, wheel }) => {
         const xStep = top[0] + (wheel[0] - top[0]) * 0.45;
         const yStep = top[1] + (wheel[1] - top[1]) * 0.45;
@@ -246,16 +257,6 @@ function TricycleLandingGear({ anchors }: { anchors: FuselageAnchors }) {
                 <meshStandardMaterial color="#334155" metalness={0.68} roughness={0.3} />
               </mesh>
             </group>
-
-            {[-0.21, 0.21].map((dx) => (
-              <mesh
-                key={dx}
-                position={[wheel[0] + dx, wheel[1], Z_FLOOR + 0.035]}
-              >
-                <boxGeometry args={[0.09, 0.14, 0.07]} />
-                <meshStandardMaterial color="#f59e0b" roughness={0.65} />
-              </mesh>
-            ))}
           </group>
         );
       })}
@@ -634,16 +635,59 @@ function VelisBareGear({ anchors }: { anchors: FuselageAnchors }) {
   );
 }
 
+function WheelChocks({ anchors }: { anchors: FuselageAnchors }) {
+  const {
+    presetId,
+    mainWheelLeftCenterPos,
+    mainWheelRightCenterPos,
+    mainWheelRadius,
+    zLocalFloor,
+  } = anchors;
+  const wheels =
+    presetId === 'ask21'
+      ? [mainWheelLeftCenterPos]
+      : [mainWheelLeftCenterPos, mainWheelRightCenterPos];
+  const chockOffset = mainWheelRadius * 0.74 + 0.045;
+  const chockH = presetId === 'sr22' ? 0.042 : 0.062;
+  const chockW = presetId === 'ask21' ? 0.12 : 0.135;
+
+  return (
+    <group>
+      {wheels.map((w, wIdx) =>
+        [-chockOffset, chockOffset].map((dx, cIdx) => (
+          <group
+            key={`${wIdx}-${cIdx}`}
+            position={[w[0] + dx, w[1], zLocalFloor]}
+          >
+            {/* Dark rubber base pad */}
+            <mesh position={[0, 0, 0.008]} castShadow>
+              <boxGeometry args={[0.088, chockW, 0.016]} />
+              <meshStandardMaterial color="#0f172a" roughness={0.9} />
+            </mesh>
+            {/* High-visibility yellow chock body */}
+            <mesh position={[0, 0, 0.016 + (chockH - 0.016) * 0.5]} castShadow>
+              <boxGeometry args={[0.074, chockW * 0.9, chockH - 0.016]} />
+              <meshStandardMaterial color="#eab308" roughness={0.52} />
+            </mesh>
+          </group>
+        )),
+      )}
+    </group>
+  );
+}
+
 function TelemetryMarker({
   x,
   zCenterline,
   zFloor = Z_FLOOR,
   color,
+  showFloorDrop = true,
 }: {
   x: number;
   zCenterline: number;
   zFloor?: number;
   color: string;
+  showFloorDrop?: boolean;
 }) {
   return (
     <group>
@@ -661,37 +705,348 @@ function TelemetryMarker({
           depthWrite={false}
         />
       </mesh>
-      <Line
-        points={[
-          [x, 0, zCenterline],
-          [x, 0, zFloor],
-        ]}
-        color={color}
-        lineWidth={1.6}
-        dashed
-        dashSize={0.12}
-        gapSize={0.07}
-        transparent
-        opacity={0.9}
-      />
-      <mesh position={[x, 0, zFloor + 0.005]} renderOrder={10}>
-        <ringGeometry args={[0.09, 0.135, 24]} />
-        <meshBasicMaterial
-          color={color}
-          transparent
-          opacity={0.9}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      {showFloorDrop && (
+        <>
+          <Line
+            points={[
+              [x, 0, zCenterline],
+              [x, 0, zFloor],
+            ]}
+            color={color}
+            lineWidth={1.6}
+            dashed
+            dashSize={0.12}
+            gapSize={0.07}
+            transparent
+            opacity={0.9}
+          />
+          <mesh position={[x, 0, zFloor + 0.005]} renderOrder={10}>
+            <ringGeometry args={[0.09, 0.135, 24]} />
+            <meshBasicMaterial
+              color={color}
+              transparent
+              opacity={0.9}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </>
+      )}
+    </group>
+  );
+}
+
+function GhostAirframe() {
+  const pinnedGhost = useAircraftStore((s) => s.pinnedGhost);
+  const viewMode = useAircraftStore((s) => s.viewMode);
+
+  const ghostConfig = pinnedGhost?.config ?? null;
+  const ghostFlight = pinnedGhost?.flight ?? null;
+
+  const {
+    wingBodyGeo,
+    wingTipAccentGeo,
+    flapsGeo,
+    aileronsGeo,
+    pylonGeo,
+    rootFilletGeo,
+    hStabGeo,
+    elevatorsGeo,
+    vFinGeo,
+    vFinAccentGeo,
+    rudderGeo,
+    rudderAccentGeo,
+    ventralFinGeo,
+    fuselageGeo,
+    leftStrutGeo,
+    rightStrutGeo,
+    spinnerGeo,
+    anchors,
+  } = useMemo(() => {
+    if (!ghostConfig) {
+      return {
+        wingBodyGeo: null,
+        wingTipAccentGeo: null,
+        flapsGeo: null,
+        aileronsGeo: null,
+        pylonGeo: null,
+        rootFilletGeo: null,
+        hStabGeo: null,
+        elevatorsGeo: null,
+        vFinGeo: null,
+        vFinAccentGeo: null,
+        rudderGeo: null,
+        rudderAccentGeo: null,
+        ventralFinGeo: null,
+        fuselageGeo: null,
+        leftStrutGeo: null,
+        rightStrutGeo: null,
+        spinnerGeo: null,
+        anchors: null,
+      };
+    }
+
+    const mainWing = buildMainWingBundle(ghostConfig);
+    const hTail = buildHTailBundle(ghostConfig);
+    const vTail = buildVTailBundle(ghostConfig);
+    const fusGeo = buildFuselageGeometry(ghostConfig);
+    const a = getFuselageAnchors(ghostConfig);
+    const struts = getWingStrutEndpoints(ghostConfig);
+    const spinGeo =
+      ghostConfig.propulsionType !== 'glider'
+        ? buildSpinnerGeometry(a.spinnerRadius, a.spinnerLength, a.spinnerExponent)
+        : null;
+
+    // Dispose unused sub-geometries from bundles immediately
+    mainWing.flapTracksGeo.dispose();
+    hTail.trimTabGeo.dispose();
+
+    return {
+      wingBodyGeo: mainWing.wingBodyGeo,
+      wingTipAccentGeo: mainWing.wingTipAccentGeo,
+      flapsGeo: mainWing.flapsGeo,
+      aileronsGeo: mainWing.aileronsGeo,
+      pylonGeo: buildSubtleWingPylonGeometry(ghostConfig),
+      rootFilletGeo: buildWingRootFilletGeometry(ghostConfig),
+      hStabGeo: hTail.hStabGeo,
+      elevatorsGeo: hTail.elevatorsGeo,
+      vFinGeo: vTail.vFinGeo,
+      vFinAccentGeo: vTail.vFinAccentGeo,
+      rudderGeo: vTail.rudderGeo,
+      rudderAccentGeo: vTail.rudderAccentGeo,
+      ventralFinGeo: vTail.ventralFinGeo,
+      fuselageGeo: fusGeo,
+      leftStrutGeo: struts
+        ? buildStrutGeometry(struts.left[0], struts.left[1], 0.022, 0.022, 1.7)
+        : null,
+      rightStrutGeo: struts
+        ? buildStrutGeometry(struts.right[0], struts.right[1], 0.022, 0.022, 1.7)
+        : null,
+      spinnerGeo: spinGeo,
+      anchors: a,
+    };
+  }, [ghostConfig]);
+
+  const showGhostGear = Boolean(
+    ghostConfig && (viewMode === 'hangar' || !ghostConfig.retractable_gear),
+  );
+
+  const { leftGearGeo, rightGearGeo, noseGearGeo } = useMemo(() => {
+    if (!showGhostGear || !ghostConfig || !anchors) {
+      return { leftGearGeo: null, rightGearGeo: null, noseGearGeo: null };
+    }
+    if (ghostConfig.presetId === 'ask21') {
+      return { leftGearGeo: null, rightGearGeo: null, noseGearGeo: null };
+    }
+    return {
+      leftGearGeo: buildStrutGeometry(
+        anchors.mainGearTopLeftPos,
+        anchors.mainWheelLeftCenterPos,
+        0.028,
+        0.022,
+        1.7,
+      ),
+      rightGearGeo: buildStrutGeometry(
+        anchors.mainGearTopRightPos,
+        anchors.mainWheelRightCenterPos,
+        0.028,
+        0.022,
+        1.7,
+      ),
+      noseGearGeo: buildStrutGeometry(
+        anchors.noseGearTopPos,
+        anchors.noseWheelCenterPos,
+        0.024,
+        0.02,
+        1.2,
+      ),
+    };
+  }, [showGhostGear, ghostConfig, anchors]);
+
+  const { ghostSolidMat, ghostWireMat } = useMemo(
+    () => ({
+      ghostSolidMat: new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+      ghostWireMat: new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      }),
+    }),
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      wingBodyGeo?.dispose();
+      wingTipAccentGeo?.dispose();
+      flapsGeo?.dispose();
+      aileronsGeo?.dispose();
+      pylonGeo?.dispose();
+      rootFilletGeo?.dispose();
+      hStabGeo?.dispose();
+      elevatorsGeo?.dispose();
+      vFinGeo?.dispose();
+      vFinAccentGeo?.dispose();
+      rudderGeo?.dispose();
+      rudderAccentGeo?.dispose();
+      ventralFinGeo?.dispose();
+      fuselageGeo?.dispose();
+      leftStrutGeo?.dispose();
+      rightStrutGeo?.dispose();
+      spinnerGeo?.dispose();
+    },
+    [
+      wingBodyGeo,
+      wingTipAccentGeo,
+      flapsGeo,
+      aileronsGeo,
+      pylonGeo,
+      rootFilletGeo,
+      hStabGeo,
+      elevatorsGeo,
+      vFinGeo,
+      vFinAccentGeo,
+      rudderGeo,
+      rudderAccentGeo,
+      ventralFinGeo,
+      fuselageGeo,
+      leftStrutGeo,
+      rightStrutGeo,
+      spinnerGeo,
+    ],
+  );
+
+  useEffect(
+    () => () => {
+      leftGearGeo?.dispose();
+      rightGearGeo?.dispose();
+      noseGearGeo?.dispose();
+    },
+    [leftGearGeo, rightGearGeo, noseGearGeo],
+  );
+
+  useEffect(
+    () => () => {
+      ghostSolidMat.dispose();
+      ghostWireMat.dispose();
+    },
+    [ghostSolidMat, ghostWireMat],
+  );
+
+  if (!ghostConfig || !ghostFlight || !anchors || !wingBodyGeo || !fuselageGeo) {
+    return null;
+  }
+
+  const zCenterline = -0.6;
+  const zGroupDropY = Z_FLOOR - anchors.zLocalFloor;
+  const ghostAlphaRad =
+    (Math.max(-12, Math.min(18, ghostFlight.alpha_deg)) * Math.PI) / 180;
+
+  const groupPosition: [number, number, number] =
+    viewMode === 'flight' ? [0, -0.35, 0] : [-3.3, zGroupDropY, 0];
+  const pitchRotY = viewMode === 'flight' ? ghostAlphaRad : 0;
+  const innerOffset: [number, number, number] =
+    viewMode === 'flight' ? [-ghostConfig.x_cg_m, 0, -zCenterline] : [0, 0, 0];
+
+  const mainWheels =
+    ghostConfig.presetId === 'ask21'
+      ? [anchors.mainWheelLeftCenterPos]
+      : [anchors.mainWheelLeftCenterPos, anchors.mainWheelRightCenterPos];
+
+  return (
+    <group
+      position={groupPosition}
+      rotation={[-Math.PI / 2, 0, 0]}
+      scale={[1.003, 1.003, 1.003]}
+    >
+      <group rotation={[0, pitchRotY, 0]}>
+        <group position={innerOffset}>
+          <mesh geometry={wingBodyGeo} material={ghostSolidMat} />
+          <mesh geometry={wingBodyGeo} material={ghostWireMat} />
+          {wingTipAccentGeo && (
+            <mesh geometry={wingTipAccentGeo} material={ghostSolidMat} />
+          )}
+          {rootFilletGeo && (
+            <mesh geometry={rootFilletGeo} material={ghostSolidMat} />
+          )}
+          {flapsGeo && <mesh geometry={flapsGeo} material={ghostSolidMat} />}
+          {aileronsGeo && <mesh geometry={aileronsGeo} material={ghostSolidMat} />}
+          {pylonGeo && <mesh geometry={pylonGeo} material={ghostSolidMat} />}
+          {hStabGeo && <mesh geometry={hStabGeo} material={ghostSolidMat} />}
+          {hStabGeo && <mesh geometry={hStabGeo} material={ghostWireMat} />}
+          {elevatorsGeo && <mesh geometry={elevatorsGeo} material={ghostSolidMat} />}
+          {vFinGeo && <mesh geometry={vFinGeo} material={ghostSolidMat} />}
+          {vFinGeo && <mesh geometry={vFinGeo} material={ghostWireMat} />}
+          {vFinAccentGeo && (
+            <mesh geometry={vFinAccentGeo} material={ghostSolidMat} />
+          )}
+          {rudderGeo && <mesh geometry={rudderGeo} material={ghostSolidMat} />}
+          {rudderAccentGeo && (
+            <mesh geometry={rudderAccentGeo} material={ghostSolidMat} />
+          )}
+          {ventralFinGeo && (
+            <mesh geometry={ventralFinGeo} material={ghostSolidMat} />
+          )}
+          <mesh geometry={fuselageGeo} material={ghostSolidMat} />
+          <mesh geometry={fuselageGeo} material={ghostWireMat} />
+          {leftStrutGeo && <mesh geometry={leftStrutGeo} material={ghostSolidMat} />}
+          {rightStrutGeo && <mesh geometry={rightStrutGeo} material={ghostSolidMat} />}
+          {spinnerGeo && (
+            <mesh
+              geometry={spinnerGeo}
+              material={ghostSolidMat}
+              position={anchors.spinnerPos}
+            />
+          )}
+          {showGhostGear && (
+            <group>
+              {leftGearGeo && (
+                <mesh geometry={leftGearGeo} material={ghostSolidMat} />
+              )}
+              {rightGearGeo && (
+                <mesh geometry={rightGearGeo} material={ghostSolidMat} />
+              )}
+              {noseGearGeo && (
+                <mesh geometry={noseGearGeo} material={ghostSolidMat} />
+              )}
+              {mainWheels.map((w, idx) => (
+                <mesh key={idx} position={w} material={ghostSolidMat}>
+                  <cylinderGeometry
+                    args={[anchors.mainWheelRadius, anchors.mainWheelRadius, 0.09, 16]}
+                  />
+                </mesh>
+              ))}
+              <mesh position={anchors.noseWheelCenterPos} material={ghostSolidMat}>
+                <cylinderGeometry
+                  args={[anchors.noseWheelRadius, anchors.noseWheelRadius, 0.075, 14]}
+                />
+              </mesh>
+            </group>
+          )}
+        </group>
+      </group>
     </group>
   );
 }
 
 function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
   const config = useAircraftStore((s) => s.config);
+  const flight = useAircraftStore((s) => s.flight);
   const xNp = useAircraftStore((s) => s.output.x_np_m);
   const showCgNp = useAircraftStore((s) => s.showCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
+  const viewMode = useAircraftStore((s) => s.viewMode);
+  const flightMotionRef = useRef<THREE.Group>(null);
 
   const presetId: PresetId = config.presetId ?? 'c172s';
 
@@ -1010,39 +1365,8 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
     Math.max(0.5, config.fuselage_diameter_m / 1.15),
   );
 
-  const propBlades =
-    config.propulsionType === 'glider'
-      ? 0
-      : presetId === 'sr22' || presetId === 'velis_electro'
-        ? 3
-        : 2;
-  const propSpec =
-    presetId === 'sr22'
-      ? {
-          tipRadius: 0.94,
-          scimitar: true,
-          spinnerColor: '#cbd5e1',
-          spinnerMetalness: 0.9,
-          bladeColor: '#18181b',
-          tipColor: '#e2e8f0',
-        }
-      : presetId === 'velis_electro'
-        ? {
-            tipRadius: 0.69,
-            scimitar: true,
-            spinnerColor: '#f8fafc',
-            spinnerMetalness: 0.18,
-            bladeColor: '#1e293b',
-            tipColor: '#10b981',
-          }
-        : {
-            tipRadius: presetId === 'ask21' ? 0.72 : 0.88,
-            scimitar: false,
-            spinnerColor: '#e2e8f0',
-            spinnerMetalness: 0.88,
-            bladeColor: '#111827',
-            tipColor: '#f8fafc',
-          };
+  const propSpec = getPropVisualSpec(presetId, config.propulsionType);
+  const propDisplay = computePropellerDisplayState(config, flight, viewMode);
 
   const accentHex =
     presetId === 'ask21'
@@ -1051,8 +1375,34 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
         ? '#0891b2'
         : '#e2e8f0';
 
+  const showGear = viewMode === 'hangar' || !config.retractable_gear;
+  const visualAlphaRad =
+    viewMode === 'flight'
+      ? (Math.max(-12, Math.min(18, flight.alpha_deg)) * Math.PI) / 180
+      : 0;
+  const outerPos: [number, number, number] =
+    viewMode === 'flight' ? [0, -0.35, 0] : [-3.3, zGroupDropY, 0];
+  const innerOffset: [number, number, number] =
+    viewMode === 'flight' ? [-config.x_cg_m, 0, -zCenterline] : [0, 0, 0];
+
+  useFrame((state) => {
+    const grp = flightMotionRef.current;
+    if (!grp) return;
+    if (viewMode === 'flight') {
+      const t = state.clock.elapsedTime;
+      grp.position.y = -0.35 + Math.sin(t * 1.1) * 0.025;
+      grp.rotation.x = Math.sin(t * 0.85) * 0.008;
+    } else {
+      grp.position.y = zGroupDropY;
+      grp.rotation.x = 0;
+    }
+  });
+
   return (
-    <group position={[-3.3, zGroupDropY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+    <group ref={flightMotionRef} position={outerPos}>
+      <group rotation={[-Math.PI / 2, 0, 0]}>
+        <group rotation={[0, visualAlphaRad, 0]}>
+          <group position={innerOffset}>
       {/* Main Wing structural body + preset wingtip accents + root fillets */}
       <mesh geometry={wingBodyGeo} castShadow receiveShadow>
         <meshStandardMaterial color="#f8fafc" metalness={0.12} roughness={0.25} />
@@ -1202,27 +1552,30 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       )}
 
       {/* Sculpted Propeller & Spinner (hidden for unpowered glider nose) */}
-      {propBlades > 0 && (
+      {propDisplay.visible && propSpec.propBlades > 0 && (
         <PropellerAssembly
           anchors={anchors}
           spinEnabled={spinProp}
-          propBlades={propBlades}
+          omegaRadPerSec={propDisplay.omegaRadPerSec}
+          twistOffsetRad={propDisplay.twistOffsetRad}
           {...propSpec}
         />
       )}
 
-      {/* Aircraft-specific Landing Gear */}
-      {presetId === 'ask21' ? (
-        <Ask21MonowheelGear anchors={anchors} />
-      ) : !config.retractable_gear ? (
-        presetId === 'sr22' ? (
+      {/* Aircraft-specific Landing Gear (always deployed in Hangar; retracted in Flight if retractable_gear) */}
+      {showGear &&
+        (presetId === 'ask21' ? (
+          <Ask21MonowheelGear anchors={anchors} />
+        ) : presetId === 'sr22' ? (
           <Sr22FairedGear anchors={anchors} />
         ) : presetId === 'velis_electro' ? (
           <VelisBareGear anchors={anchors} />
         ) : (
           <TricycleLandingGear anchors={anchors} />
-        )
-      ) : null}
+        ))}
+
+      {/* Parametric wheel chocks when parked in Hangar mode */}
+      {viewMode === 'hangar' && <WheelChocks anchors={anchors} />}
 
       {/* Spanwise Lift Ribbon */}
       {showLiftRibbon && <LiftRibbon />}
@@ -1235,15 +1588,20 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
             zCenterline={zCenterline}
             zFloor={anchors.zLocalFloor}
             color="#22c55e"
+            showFloorDrop={viewMode === 'hangar'}
           />
           <TelemetryMarker
             x={xNp}
             zCenterline={zCenterline}
             zFloor={anchors.zLocalFloor}
             color="#ef4444"
+            showFloorDrop={viewMode === 'hangar'}
           />
         </group>
       )}
+          </group>
+        </group>
+      </group>
     </group>
   );
 }
@@ -1367,6 +1725,11 @@ function MaintenanceEquipment({ floorY }: { floorY: number }) {
           <boxGeometry args={[0.5, 0.08, 0.45]} />
           <meshStandardMaterial color="#1e293b" roughness={0.5} />
         </mesh>
+        {/* GPU power cable reel & umbilical */}
+        <mesh position={[-0.42, 0.62, 0.28]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.14, 0.024, 8, 18]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.75} />
+        </mesh>
         <mesh position={[-0.78, 0.34, 0]} rotation={[0, 0, -0.45]}>
           <cylinderGeometry args={[0.018, 0.018, 0.72, 8]} />
           <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.4} />
@@ -1461,7 +1824,7 @@ function OpenBayHangar() {
         receiveShadow
       >
         <planeGeometry args={[hangarLength, hangarHalfWidth * 2]} />
-        <meshStandardMaterial color="#7c8a9e" roughness={0.34} metalness={0.14} />
+        <meshStandardMaterial color="#7c8a9e" roughness={0.28} metalness={0.18} />
       </mesh>
 
       <Grid
@@ -1476,6 +1839,35 @@ function OpenBayHangar() {
         fadeDistance={40}
         fadeStrength={1.2}
       />
+
+      {/* Crisp internal bay taxi centerline + nose-wheel stop-bar markings */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[-2.1, floorY + 0.001, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[16.7, 0.28]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.75} />
+      </mesh>
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[-2.1, floorY + 0.002, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[16.7, 0.16]} />
+        <meshBasicMaterial color="#eab308" />
+      </mesh>
+      {[-2.85, -2.35, -1.85].map((sx, idx) => (
+        <mesh
+          key={sx}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[sx, floorY + 0.0025, 0]}
+          receiveShadow
+        >
+          <planeGeometry args={[idx === 1 ? 0.16 : 0.1, idx === 1 ? 1.5 : 0.85]} />
+          <meshBasicMaterial color="#eab308" />
+        </mesh>
+      ))}
 
       {[-6.8, 6.8].map((zLine) => (
         <mesh
@@ -1494,14 +1886,6 @@ function OpenBayHangar() {
         receiveShadow
       >
         <planeGeometry args={[0.14, 13.74]} />
-        <meshBasicMaterial color="#eab308" />
-      </mesh>
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[-2.35, floorY + 0.002, 0]}
-        receiveShadow
-      >
-        <planeGeometry args={[0.14, 1.3]} />
         <meshBasicMaterial color="#eab308" />
       </mesh>
       <BayNumberDecal position={[-6.8, floorY + 0.003, 0]} />
@@ -1562,6 +1946,16 @@ function OpenBayHangar() {
         </group>
       ))}
 
+      {/* Overhead steel hangar door header beam */}
+      <mesh position={[xDoorPlane, floorY + hangarHeight - 0.35, 0]}>
+        <boxGeometry args={[0.34, 0.65, hangarHalfWidth * 2]} />
+        <meshStandardMaterial color="#475569" roughness={0.5} metalness={0.4} />
+      </mesh>
+      <mesh position={[xDoorPlane - 0.18, floorY + hangarHeight - 0.58, 0]}>
+        <boxGeometry args={[0.04, 0.14, hangarHalfWidth * 2 - 4.5]} />
+        <meshStandardMaterial color="#eab308" roughness={0.48} />
+      </mesh>
+
       <group ref={roofGroupRef}>
         <mesh position={[xHangarCenter, floorY + hangarHeight + 0.15, 0]}>
           <boxGeometry args={[hangarLength, 0.22, hangarHalfWidth * 2]} />
@@ -1597,27 +1991,8 @@ function OpenBayHangar() {
   );
 }
 
-function SceneControls({ isTouchDevice }: { isTouchDevice: boolean }) {
-  const invalidate = useThree((s) => s.invalidate);
-  const config = useAircraftStore((s) => s.config);
-  const flight = useAircraftStore((s) => s.flight);
-  const output = useAircraftStore((s) => s.output);
-  const showCgNp = useAircraftStore((s) => s.showCgNp);
-  const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
-
-  useEffect(() => {
-    if (isTouchDevice) {
-      invalidate();
-    }
-  }, [
-    isTouchDevice,
-    invalidate,
-    config,
-    flight,
-    output,
-    showCgNp,
-    showLiftRibbon,
-  ]);
+function SceneControls() {
+  const viewMode = useAircraftStore((s) => s.viewMode);
 
   return (
     <OrbitControls
@@ -1626,8 +2001,7 @@ function SceneControls({ isTouchDevice }: { isTouchDevice: boolean }) {
       dampingFactor={0.07}
       minDistance={3.2}
       maxDistance={32}
-      maxPolarAngle={Math.PI * 0.492}
-      onChange={isTouchDevice ? () => invalidate() : undefined}
+      maxPolarAngle={viewMode === 'flight' ? Math.PI * 0.92 : Math.PI * 0.492}
     />
   );
 }
@@ -1637,19 +2011,28 @@ export function AircraftScene() {
   const setShowCgNp = useAircraftStore((s) => s.setShowCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
   const setShowLiftRibbon = useAircraftStore((s) => s.setShowLiftRibbon);
+  const viewMode = useAircraftStore((s) => s.viewMode);
+  const setViewMode = useAircraftStore((s) => s.setViewMode);
+  const altitudeM = useAircraftStore((s) => s.flight.altitude_m);
+  const airspeedMs = useAircraftStore((s) => s.flight.airspeed_ms);
   const isTouchDevice = useIsTouchDevice();
+
+  const fogColor = useMemo(() => {
+    if (viewMode === 'hangar') return '#dbeafe';
+    const altFrac = Math.min(1, Math.max(0, altitudeM / 11000));
+    return altFrac > 0.5 ? '#93c5fd' : '#cfe8fc';
+  }, [viewMode, altitudeM]);
 
   return (
     <div className="relative h-full w-full bg-[#bae6fd]">
       <Canvas
-        key={isTouchDevice ? 'touch' : 'desktop'}
         shadows={!isTouchDevice}
-        dpr={isTouchDevice ? [1, 1.25] : [1, 2]}
+        dpr={[1, 2]}
         gl={{ antialias: !isTouchDevice, powerPreference: 'high-performance' }}
-        frameloop={isTouchDevice ? 'demand' : 'always'}
+        frameloop="always"
         camera={{ position: [-7.8, 3.3, 8.8], fov: 42, near: 0.1, far: 220 }}
       >
-        <fog attach="fog" args={['#dbeafe', 38, 120]} />
+        <fog attach="fog" args={[fogColor, 38, 125]} />
 
         <ambientLight intensity={0.45} />
         <hemisphereLight args={['#e0f2fe', '#64748b', 1.15]} />
@@ -1702,13 +2085,46 @@ export function AircraftScene() {
           />
         </Environment>
 
-        <OpenBayHangar />
-        <ProceduralCessnaMesh spinProp={!isTouchDevice} />
+        {viewMode === 'hangar' ? (
+          <OpenBayHangar />
+        ) : (
+          <FlightEnvironment
+            altitudeM={altitudeM}
+            airspeedMs={airspeedMs}
+            animate
+          />
+        )}
+        <GhostAirframe />
+        <ProceduralCessnaMesh spinProp />
 
-        <SceneControls isTouchDevice={isTouchDevice} />
+        <SceneControls />
       </Canvas>
 
-      <div className="pointer-events-auto absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/85 px-1.5 py-1 text-[11px] text-slate-200 backdrop-blur-md sm:top-3 sm:right-3 sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs">
+      <div className="pointer-events-auto absolute top-2 right-2 flex flex-wrap items-center justify-end gap-1 rounded-lg border border-slate-700/80 bg-slate-900/85 px-1.5 py-1 text-[11px] text-slate-200 backdrop-blur-md sm:top-3 sm:right-3 sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs">
+        <div className="flex rounded border border-slate-700 bg-slate-950/80 p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode('hangar')}
+            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
+              viewMode === 'hangar'
+                ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Hangar
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('flight')}
+            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
+              viewMode === 'flight'
+                ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            In-Flight
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => setShowLiftRibbon(!showLiftRibbon)}

@@ -9,6 +9,7 @@ import {
   type TailConfig,
   type WingMount,
 } from '../physics/types.ts';
+import { computePropellerDisplayState } from '../scene/propellerModel.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import {
   fromDisplay,
@@ -132,9 +133,11 @@ export function InputSidebar({
   const [activeTab, setActiveTab] = useState<TabId>('wing');
   const config = useAircraftStore((s) => s.config);
   const flight = useAircraftStore((s) => s.flight);
+  const viewMode = useAircraftStore((s) => s.viewMode);
   const setConfigField = useAircraftStore((s) => s.setConfigField);
   const setFlightField = useAircraftStore((s) => s.setFlightField);
   const resetToBaseline = useAircraftStore((s) => s.resetToBaseline);
+  const propDisplay = computePropellerDisplayState(config, flight, viewMode);
 
   return (
     <aside
@@ -475,6 +478,18 @@ export function InputSidebar({
                 ))}
               </div>
             </div>
+
+            {propDisplay.visible && (
+              <div className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-[11px]">
+                <span className="font-medium text-slate-400">Blade Pitch (75% R)</span>
+                <span className="font-mono font-semibold text-sky-300">
+                  {propDisplay.beta75Deg.toFixed(1)}°{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    ({propDisplay.isConstantSpeed ? 'Governor Auto' : 'Locked Fixed'})
+                  </span>
+                </span>
+              </div>
+            )}
 
             {config.propulsionType !== 'glider' && (
               <>

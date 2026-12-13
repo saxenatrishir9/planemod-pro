@@ -5,7 +5,11 @@ import type {
   FlightState,
   SolverOutput,
 } from '../physics/types.ts';
-import { useAircraftStore } from '../store/useAircraftStore.ts';
+import {
+  useAircraftStore,
+  type PinnedGhostSnapshot,
+} from '../store/useAircraftStore.ts';
+import { computeKpiDeltas, type KpiDeltaBadge } from './kpiDelta.ts';
 import { PlotlyChart } from './PlotlyChart.tsx';
 import {
   formatQuantity,
@@ -20,6 +24,7 @@ interface KpiCardProps {
   value: string;
   sub?: string;
   accentClass?: string;
+  delta?: KpiDeltaBadge | null;
 }
 
 function KpiCard({
@@ -27,16 +32,31 @@ function KpiCard({
   value,
   sub,
   accentClass = 'text-slate-100',
+  delta,
 }: KpiCardProps) {
+  const deltaCls =
+    delta?.sentiment === 'positive'
+      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+      : delta?.sentiment === 'negative'
+        ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+        : 'border-slate-700 bg-slate-800/80 text-slate-300';
+
   return (
-    <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2">
+    <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-2">
       <div className="truncate text-[10px] font-medium tracking-wider text-slate-400 uppercase">
         {label}
       </div>
-      <div className={`mt-0.5 truncate font-mono text-sm font-semibold ${accentClass}`}>
+      <div className={`mt-0.5 whitespace-nowrap font-mono text-sm font-semibold ${accentClass}`}>
         {value}
       </div>
-      {sub && <div className="truncate text-[10px] text-slate-500">{sub}</div>}
+      {delta && (
+        <span
+          className={`mt-0.5 w-fit whitespace-nowrap rounded border px-1 py-0.2 font-mono text-[10px] font-medium ${deltaCls}`}
+        >
+          {delta.text}
+        </span>
+      )}
+      {sub && <div className="mt-0.5 truncate text-[10px] text-slate-500">{sub}</div>}
     </div>
   );
 }
@@ -45,6 +65,7 @@ interface AnalyticsChartsProps {
   config: AircraftConfig;
   flight: FlightState;
   output: SolverOutput;
+  pinnedGhost: PinnedGhostSnapshot | null;
   unitSystem: UnitSystem;
   isTouchDevice: boolean;
 }
@@ -53,6 +74,7 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
   config,
   flight,
   output,
+  pinnedGhost,
   unitSystem,
   isTouchDevice,
 }: AnalyticsChartsProps) {
@@ -67,22 +89,50 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
   );
 
   // 1. Drag Polar traces & layout
-  const polarData = useMemo(
-    () => [
+  const polarData = useMemo(() => {
+    const traces: Array<Record<string, unknown>> = [];
+    if (pinnedGhost) {
+      traces.push({
+        x: pinnedGhost.polarPoints.map((p) => p.cd_total),
+        y: pinnedGhost.polarPoints.map((p) => p.cl),
+        type: 'scatter',
+        mode: 'lines',
+        name: `Ghost (${pinnedGhost.label})`,
+        line: { color: '#fbbf24', width: 1.75, dash: 'dash' },
+        hovertemplate: `Ghost CD: %{x:.4f}<br>CL: %{y:.3f}<extra></extra>`,
+      });
+      traces.push({
+        x: [pinnedGhost.output.cd_total],
+        y: [pinnedGhost.output.cl],
+        type: 'scatter',
+        mode: 'markers',
+        showlegend: false,
+        name: 'Ghost Pt',
+        marker: {
+          color: '#fbbf24',
+          symbol: 'diamond-open',
+          size: 7,
+          line: { width: 1.5 },
+        },
+        hovertemplate: 'Ghost: CD=%{x:.4f}, CL=%{y:.3f}<extra></extra>',
+      });
+    }
+    traces.push(
       {
         x: polarPoints.map((p) => p.cd_total),
         y: polarPoints.map((p) => p.cl),
-        type: 'scatter' as const,
-        mode: 'lines' as const,
-        name: 'Drag Polar',
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Active',
         line: { color: '#38bdf8', width: 2 },
         hovertemplate: 'CD: %{x:.4f}<br>CL: %{y:.3f}<extra></extra>',
       },
       {
         x: [output.cd_total],
         y: [output.cl],
-        type: 'scatter' as const,
-        mode: 'markers' as const,
+        type: 'scatter',
+        mode: 'markers',
+        showlegend: false,
         name: 'Operating Pt',
         marker: {
           color: '#f59e0b',
@@ -91,18 +141,19 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
         },
         hovertemplate: 'Now: CD=%{x:.4f}, CL=%{y:.3f}<extra></extra>',
       },
-    ],
-    [polarPoints, output.cd_total, output.cl],
-  );
+    );
+    return traces;
+  }, [polarPoints, output.cd_total, output.cl, pinnedGhost]);
 
   const polarLayout = useMemo(
     () => ({
       title: { text: 'Drag Polar (C_L vs C_D)', font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
-      showlegend: false,
+      showlegend: Boolean(pinnedGhost),
+      legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
       xaxis: { title: { text: 'C_D', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
       yaxis: { title: { text: 'C_L', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
     }),
-    [],
+    [pinnedGhost],
   );
 
   // 2. Power Curve (or Sink Rate Polar for Glider) traces & layout
@@ -112,13 +163,31 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
   const rocUnit = unitLabel('roc', unitSystem);
 
   const powerData = useMemo(() => {
+    const traces: Array<Record<string, unknown>> = [];
+
     if (isGlider) {
-      return [
+      if (pinnedGhost) {
+        const ghostW = Math.max(1, pinnedGhost.output.weights.weight_n);
+        traces.push({
+          x: pinnedGhost.powerPoints.map((p) =>
+            toDisplay(p.airspeed_ms, 'airspeed', unitSystem),
+          ),
+          y: pinnedGhost.powerPoints.map((p) =>
+            toDisplay(p.p_req_w / ghostW, 'roc', unitSystem),
+          ),
+          type: 'scatter',
+          mode: 'lines',
+          name: `Ghost (${pinnedGhost.label})`,
+          line: { color: '#fbbf24', width: 1.75, dash: 'dash' },
+          hovertemplate: `Ghost V: %{x:.1f} ${speedUnit}<br>V_sink: %{y:.2f} ${rocUnit}<extra></extra>`,
+        });
+      }
+      traces.push(
         {
           x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
           y: powerPoints.map((p) => toDisplay(-p.roc_ms, 'roc', unitSystem)),
-          type: 'scatter' as const,
-          mode: 'lines' as const,
+          type: 'scatter',
+          mode: 'lines',
           name: 'Sink Rate',
           line: { color: '#38bdf8', width: 2 },
           hovertemplate: `V: %{x:.1f} ${speedUnit}<br>V_sink: %{y:.2f} ${rocUnit}<extra></extra>`,
@@ -126,8 +195,9 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
         {
           x: [toDisplay(flight.airspeed_ms, 'airspeed', unitSystem)],
           y: [toDisplay(output.sink_rate_ms, 'roc', unitSystem)],
-          type: 'scatter' as const,
-          mode: 'markers' as const,
+          type: 'scatter',
+          mode: 'markers',
+          showlegend: false,
           name: 'Current V',
           marker: {
             color: '#f59e0b',
@@ -136,24 +206,41 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
           },
           hovertemplate: `Now: %{x:.1f} ${speedUnit}, %{y:.2f} ${rocUnit}<extra></extra>`,
         },
-      ];
+      );
+      return traces;
     }
 
-    return [
+    if (pinnedGhost) {
+      traces.push({
+        x: pinnedGhost.powerPoints.map((p) =>
+          toDisplay(p.airspeed_ms, 'airspeed', unitSystem),
+        ),
+        y: pinnedGhost.powerPoints.map((p) =>
+          toDisplay(p.p_req_w, 'power', unitSystem),
+        ),
+        type: 'scatter',
+        mode: 'lines',
+        name: `Ghost (${pinnedGhost.label})`,
+        line: { color: '#fbbf24', width: 1.75, dash: 'dash' },
+        hovertemplate: `Ghost V: %{x:.1f} ${speedUnit}<br>P_req: %{y:.1f} ${powerUnit}<extra></extra>`,
+      });
+    }
+
+    traces.push(
       {
         x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
         y: powerPoints.map((p) => toDisplay(p.p_avail_w, 'power', unitSystem)),
-        type: 'scatter' as const,
-        mode: 'lines' as const,
+        type: 'scatter',
+        mode: 'lines',
         name: 'P_avail',
-        line: { color: '#10b981', width: 2, dash: 'dash' as const },
+        line: { color: '#10b981', width: 2, dash: 'dash' },
         hovertemplate: `P_avail: %{y:.1f} ${powerUnit}<extra></extra>`,
       },
       {
         x: powerPoints.map((p) => toDisplay(p.airspeed_ms, 'airspeed', unitSystem)),
         y: powerPoints.map((p) => toDisplay(p.p_req_w, 'power', unitSystem)),
-        type: 'scatter' as const,
-        mode: 'lines' as const,
+        type: 'scatter',
+        mode: 'lines',
         name: 'P_req (1g)',
         line: { color: '#38bdf8', width: 2 },
         hovertemplate: `V: %{x:.1f} ${speedUnit}<br>P_req (1g): %{y:.1f} ${powerUnit}<extra></extra>`,
@@ -161,8 +248,9 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
       {
         x: [toDisplay(flight.airspeed_ms, 'airspeed', unitSystem)],
         y: [toDisplay(output.p_req_w, 'power', unitSystem)],
-        type: 'scatter' as const,
-        mode: 'markers' as const,
+        type: 'scatter',
+        mode: 'markers',
+        showlegend: false,
         name: 'Current V (fixed α)',
         marker: {
           color: '#f59e0b',
@@ -171,10 +259,12 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
         },
         hovertemplate: `Now (fixed α): %{x:.1f} ${speedUnit}, %{y:.1f} ${powerUnit}<extra></extra>`,
       },
-    ];
+    );
+    return traces;
   }, [
     isGlider,
     powerPoints,
+    pinnedGhost,
     unitSystem,
     powerUnit,
     rocUnit,
@@ -206,16 +296,33 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
 
   // 3. Spanwise Lift Distribution traces & layout
   const spanUnit = unitLabel('length', unitSystem);
-  const halfSpanDisp = toDisplay(config.span_m * 0.5, 'length', unitSystem);
+  const maxSpanM = pinnedGhost
+    ? Math.max(config.span_m, pinnedGhost.config.span_m)
+    : config.span_m;
+  const halfSpanDisp = toDisplay(maxSpanM * 0.5, 'length', unitSystem);
 
-  const spanData = useMemo(
-    () => [
+  const spanData = useMemo(() => {
+    const traces: Array<Record<string, unknown>> = [];
+    if (pinnedGhost) {
+      traces.push({
+        x: pinnedGhost.output.spanwise_y_m.map((y) =>
+          toDisplay(y, 'length', unitSystem),
+        ),
+        y: pinnedGhost.output.spanwise_cl,
+        type: 'scatter',
+        mode: 'lines',
+        name: `Ghost (${pinnedGhost.label})`,
+        line: { color: '#fbbf24', width: 1.75, dash: 'dash' },
+        hovertemplate: `Ghost y: %{x:.2f} ${spanUnit}<br>c_l: %{y:.3f}<extra></extra>`,
+      });
+    }
+    traces.push(
       {
         x: output.spanwise_y_m.map((y) => toDisplay(y, 'length', unitSystem)),
         y: output.spanwise_cl,
-        type: 'scatter' as const,
-        mode: 'lines' as const,
-        fill: 'tozeroy' as const,
+        type: 'scatter',
+        mode: 'lines',
+        fill: 'tozeroy',
         fillcolor: 'rgba(34, 211, 238, 0.14)',
         name: 'c_l(y)',
         line: { color: '#22d3ee', width: 2 },
@@ -224,24 +331,33 @@ const AnalyticsCharts = memo(function AnalyticsCharts({
       {
         x: [-halfSpanDisp, halfSpanDisp],
         y: [config.cl_max_section, config.cl_max_section],
-        type: 'scatter' as const,
-        mode: 'lines' as const,
+        type: 'scatter',
+        mode: 'lines',
         name: 'c_l,max',
-        line: { color: '#ef4444', width: 1.5, dash: 'dash' as const },
+        line: { color: '#ef4444', width: 1.5, dash: 'dash' },
         hovertemplate: 'c_l,max: %{y:.2f}<extra></extra>',
       },
-    ],
-    [output.spanwise_y_m, output.spanwise_cl, unitSystem, spanUnit, halfSpanDisp, config.cl_max_section],
-  );
+    );
+    return traces;
+  }, [
+    output.spanwise_y_m,
+    output.spanwise_cl,
+    pinnedGhost,
+    unitSystem,
+    spanUnit,
+    halfSpanDisp,
+    config.cl_max_section,
+  ]);
 
   const spanLayout = useMemo(
     () => ({
       title: { text: 'Spanwise Lift c_l(y)', font: { size: 11, color: '#cbd5e1' }, x: 0.04 },
-      showlegend: false,
+      showlegend: Boolean(pinnedGhost),
+      legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.16, font: { size: 9, color: '#94a3b8' } },
       xaxis: { title: { text: `Span y (${spanUnit})`, font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
       yaxis: { title: { text: 'Section c_l', font: { size: 10 } }, gridcolor: '#1e293b', zerolinecolor: '#334155' },
     }),
-    [spanUnit],
+    [spanUnit, pinnedGhost],
   );
 
   return (
@@ -278,12 +394,14 @@ export function AnalyticsDeck({
   const flight = useAircraftStore((s) => s.flight);
   const output = useAircraftStore((s) => s.output);
   const unitSystem = useAircraftStore((s) => s.unitSystem);
+  const pinnedGhost = useAircraftStore((s) => s.pinnedGhost);
 
   // Defer sweep chart & Plotly updates so 3D slider dragging stays responsive
   const deferredConfig = useDeferredValue(config);
   const deferredFlight = useDeferredValue(flight);
   const deferredOutput = useDeferredValue(output);
   const deferredUnitSystem = useDeferredValue(unitSystem);
+  const deferredGhost = useDeferredValue(pinnedGhost);
 
   const shouldMountCharts = isNarrowViewport
     ? mobileTab === 'charts'
@@ -301,21 +419,37 @@ export function AnalyticsDeck({
 
   const isGlider = config.propulsionType === 'glider';
 
+  const deltas = useMemo(
+    () =>
+      pinnedGhost
+        ? computeKpiDeltas(
+            config,
+            output,
+            pinnedGhost.config,
+            pinnedGhost.output,
+            unitSystem,
+          )
+        : null,
+    [config, output, pinnedGhost, unitSystem],
+  );
+
   return (
     <section className="flex shrink-0 flex-col border-t border-slate-800 bg-slate-950/95">
       {/* Top Bar: 8 KPI Cards + Desktop Collapse Toggle */}
       <div className="flex items-stretch gap-2 px-3 py-2">
-        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+        <div className="grid flex-1 grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-8">
           <KpiCard
             label="L/D Ratio"
             value={output.ld_ratio.toFixed(2)}
             sub={`CL ${output.cl.toFixed(3)} · CD ${output.cd_total.toFixed(4)}`}
             accentClass="text-sky-300"
+            delta={deltas?.ldRatio}
           />
           <KpiCard
             label="MTOW"
             value={formatQuantity(output.weights.m_tot_kg, 'mass', unitSystem, unitSystem === 'si' ? 1 : 0)}
             sub={`Empty ${formatQuantity(output.weights.m_empty_kg, 'mass', unitSystem, 0)}`}
+            delta={deltas?.mtow}
           />
           <KpiCard
             label={isGlider ? 'Sink Rate' : 'Rate of Climb'}
@@ -337,24 +471,28 @@ export function AnalyticsDeck({
                   ? 'text-amber-400'
                   : 'text-emerald-400'
             }
+            delta={deltas?.rocOrSink}
           />
           <KpiCard
             label={config.flapDeflectionDeg > 0 ? 'V_S0 Stall (EAS)' : 'V_S1 Stall (EAS)'}
             value={formatQuantity(vStallEas, 'airspeed', unitSystem, 1)}
             sub={`TAS ${formatQuantity(output.v_stall_ms, 'airspeed', unitSystem, 1)} · c_l ${output.max_section_cl.toFixed(2)}/${config.cl_max_section.toFixed(2)}`}
             accentClass={output.is_stalled ? 'text-red-400' : 'text-slate-100'}
+            delta={deltas?.stallEas}
           />
           <KpiCard
             label="Static Margin"
             value={`${smPercent.toFixed(1)}%`}
             sub={`x_NP ${formatQuantity(output.x_np_m, 'length', unitSystem, 2)}`}
             accentClass={smColor}
+            delta={deltas?.staticMargin}
           />
           <KpiCard
             label="Range & Endurance"
             value={isGlider ? '—' : formatQuantity(output.range_km, 'range', unitSystem, 0)}
             sub={isGlider ? 'Unpowered glide' : `${output.endurance_hr.toFixed(2)} hr endurance`}
             accentClass="text-cyan-300"
+            delta={deltas?.range}
           />
           <KpiCard
             label="Takeoff (50 ft)"
@@ -371,11 +509,13 @@ export function AnalyticsDeck({
                   : 'Cannot climb'
             }
             accentClass={output.takeoffDistance50ftM !== null ? 'text-slate-100' : 'text-slate-400'}
+            delta={deltas?.takeoff50ft}
           />
           <KpiCard
             label="Landing (50 ft)"
             value={formatQuantity(output.landingDistance50ftM, 'length', unitSystem, 0)}
             sub={`Roll ${formatQuantity(output.landingGroundRollM, 'length', unitSystem, 0)}`}
+            delta={deltas?.landing50ft}
           />
         </div>
 
@@ -421,6 +561,7 @@ export function AnalyticsDeck({
           config={deferredConfig}
           flight={deferredFlight}
           output={deferredOutput}
+          pinnedGhost={deferredGhost}
           unitSystem={deferredUnitSystem}
           isTouchDevice={isTouchDevice}
         />

@@ -22,6 +22,9 @@ export function App() {
   const unitSystem = useAircraftStore((s) => s.unitSystem);
   const setUnitSystem = useAircraftStore((s) => s.setUnitSystem);
   const applyPreset = useAircraftStore((s) => s.applyPreset);
+  const pinnedGhost = useAircraftStore((s) => s.pinnedGhost);
+  const pinCurrentAsGhost = useAircraftStore((s) => s.pinCurrentAsGhost);
+  const clearGhost = useAircraftStore((s) => s.clearGhost);
 
   useEffect(() => {
     return () => {
@@ -105,8 +108,42 @@ export function App() {
           </button>
         </nav>
 
-        {/* Right: Share Design + SI / IMP Unit Toggle */}
-        <div className="order-2 flex items-center gap-1.5 sm:order-3 sm:gap-2.5">
+        {/* Right: Pin Ghost + Share Design + SI / IMP Unit Toggle */}
+        <div className="order-2 flex flex-wrap items-center gap-1.5 sm:order-3 sm:gap-2">
+          {pinnedGhost ? (
+            <div className="flex items-center gap-1 rounded-md border border-cyan-500/45 bg-cyan-500/15 px-1.5 py-0.5 text-[11px] font-medium text-cyan-200 sm:px-2 sm:text-xs">
+              <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />
+              <span className="max-w-[78px] truncate sm:max-w-none">
+                Ghost: {pinnedGhost.label}
+              </span>
+              <button
+                type="button"
+                onClick={pinCurrentAsGhost}
+                title="Re-pin current aircraft as Ghost"
+                className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-cyan-300 transition hover:bg-cyan-500/25 hover:text-white"
+              >
+                Re-pin
+              </button>
+              <button
+                type="button"
+                onClick={clearGhost}
+                aria-label="Clear Ghost"
+                title="Clear Ghost"
+                className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={pinCurrentAsGhost}
+              className="cursor-pointer rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/20 sm:px-2.5 sm:text-xs"
+            >
+              Pin Ghost
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void handleShareDesign()}
