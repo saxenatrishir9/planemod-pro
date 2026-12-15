@@ -7,8 +7,16 @@
  * - Float64Array + Gaussian elimination with partial pivoting solving alpha and alpha + dAlpha together.
  */
 
+import {
+  FLAP_HINGE_EFFICIENCY,
+  effectiveFlapDeflectionDeg,
+  flapSectionDeltaClMax,
+  getAirframeVerticalOffsets,
+  glauertFlapEffectiveness,
+} from './empirical.ts';
 import type {
   AircraftConfig,
+  FlapType,
   FlightState,
   VlmOutput,
   WingDerivedGeometry,
@@ -75,6 +83,12 @@ function naca4CamberZ(xi: number, m: number, p: number): number {
   return (m / ((1.0 - p) * (1.0 - p))) * (1.0 - 2.0 * p + 2.0 * p * xi - xi * xi);
 }
 
+interface WingFlapPanelConfig {
+  etaSpan: number;
+  deltaAlpha0LRad: number;
+  fowlerExtMax: number;
+}
+
 /**
  * Build cosine-spaced spanwise, uniform chordwise panels for a symmetric trapezoidal surface.
  */
@@ -90,12 +104,20 @@ function buildSurfacePanels(
   nSpan: number,
   nChord: number,
   nacaCode: string,
-): { panels: Panel[]; stripY: number[]; stripChord: number[]; stripDy: number[] } {
+  flapCfg?: WingFlapPanelConfig,
+): {
+  panels: Panel[];
+  stripY: number[];
+  stripChord: number[];
+  stripDy: number[];
+  stripFlapWeight: number[];
+} {
   const { m, p } = parseNaca4Camber(nacaCode);
   const panels: Panel[] = [];
   const stripY: number[] = [];
   const stripChord: number[] = [];
   const stripDy: number[] = [];
+  const stripFlapWeight: number[] = [];
 
   const etaNodes = new Float64Array(nSpan + 1);
   for (let j = 0; j <= nSpan; j++) {
@@ -135,9 +157,23 @@ function buildSurfacePanels(
     const cM = 0.5 * (cA + cB);
     const dy = yB - yA;
 
+    const flapWeight =
+      flapCfg && flapCfg.etaSpan > 0.0
+        ? Math.max(0.0, Math.min(etaB, flapCfg.etaSpan) - etaA) /
+          Math.max(etaB - etaA, 1e-9)
+        : 0.0;
+    const chordExt =
+      flapCfg && flapWeight > 0.0 ? 1.0 + flapWeight * flapCfg.fowlerExtMax : 1.0;
+    const cAPanel = cA * chordExt;
+    const cBPanel = cB * chordExt;
+    const cMPanel = cM * chordExt;
+    const deltaThetaFlap =
+      flapCfg && flapWeight > 0.0 ? flapWeight * flapCfg.deltaAlpha0LRad : 0.0;
+
     stripY.push(yM);
     stripChord.push(cM);
     stripDy.push(dy);
+    stripFlapWeight.push(flapWeight);
 
     for (let i = 0; i < nChord; i++) {
       const xiA = xiNodes[i];
@@ -145,11 +181,11 @@ function buildSurfacePanels(
       const xiV = xiA + 0.25 * (xiB - xiA);
       const xiC = xiA + 0.75 * (xiB - xiA);
 
-      const ax = xLeA + xiV * cA;
+      const ax = xLeA + xiV * cAPanel;
       const ay = yA;
       const az = zA;
 
-      const bx = xLeB + xiV * cB;
+      const bx = xLeB + xiV * cBPanel;
       const by = yB;
       const bz = zB;
 
@@ -157,12 +193,12 @@ function buildSurfacePanels(
       const vy = 0.5 * (ay + by);
       const vz = 0.5 * (az + bz);
 
-      const cx = xLeM + xiC * cM;
+      const cx = xLeM + xiC * cMPanel;
       const cy = yM;
       const cz = zM;
 
       const slope = (naca4CamberZ(xiB, m, p) - naca4CamberZ(xiA, m, p)) / (xiB - xiA);
-      const thetaC = Math.atan(slope);
+      const thetaC = Math.atan(slope) + deltaThetaFlap;
       const cosTc = Math.cos(thetaC);
       const sinTc = Math.sin(thetaC);
 
@@ -198,7 +234,7 @@ function buildSurfacePanels(
     }
   }
 
-  return { panels, stripY, stripChord, stripDy };
+  return { panels, stripY, stripChord, stripDy, stripFlapWeight };
 }
 
 /**
@@ -395,33 +431,55 @@ export function solveVlm(
   spanwiseResolution = 12,
   chordwiseResolution = 4,
 ): VlmSolverResult {
-  // High-wing Cessna 172S: horizontal tail sits at z = -0.60 m below wing root
   const cH = c.h_area_m2 / c.h_span_m;
   const xLeH = wd.x_ac_w + c.h_arm_m - 0.25 * cH;
-  const zTail = -0.6;
+  const { zWingRoot, zHTail } = getAirframeVerticalOffsets(c);
+
+  const flapDeflectionDeg = c.flapDeflectionDeg ?? 0.0;
+  let wingFlapCfg: WingFlapPanelConfig | undefined;
+  let deltaClMaxSec = 0.0;
+
+  if (flapDeflectionDeg > 0.0) {
+    const flapType: FlapType = c.flapType ?? 'slotted';
+    const flapChordRatio = c.flapChordRatio ?? 0.25;
+    const flapSpanFraction = c.flapSpanFraction ?? 0.5;
+    const { tau } = glauertFlapEffectiveness(flapChordRatio);
+    const etaF = FLAP_HINGE_EFFICIENCY[flapType];
+    const deltaEffDeg = effectiveFlapDeflectionDeg(flapDeflectionDeg);
+    const deltaAlpha0LRad = -etaF * tau * deltaEffDeg * DEG_TO_RAD;
+    const fowlerExtMax =
+      flapType === 'fowler' ? 0.75 * flapChordRatio * (deltaEffDeg / 35.0) : 0.0;
+    wingFlapCfg = {
+      etaSpan: flapSpanFraction,
+      deltaAlpha0LRad,
+      fowlerExtMax,
+    };
+    deltaClMaxSec = flapSectionDeltaClMax(c);
+  }
 
   const wingMesh = buildSurfacePanels(
     0,
     c.x_le_root_m,
-    0.0,
+    zWingRoot,
     wd.c_r,
     wd.x_le_tip,
     c.span_m * 0.5,
-    wd.z_tip,
+    zWingRoot + wd.z_tip,
     wd.c_t,
     spanwiseResolution,
     chordwiseResolution,
     c.naca_code,
+    wingFlapCfg,
   );
 
   const tailMesh = buildSurfacePanels(
     1,
     xLeH,
-    zTail,
+    zHTail,
     cH,
     xLeH,
     c.h_span_m * 0.5,
-    zTail,
+    zHTail,
     cH,
     spanwiseResolution,
     chordwiseResolution,
@@ -557,6 +615,7 @@ export function solveVlm(
   const spanwise_cl: number[] = [];
   const spanwise_chord_m: number[] = [];
   let max_section_cl = -Infinity;
+  let is_stalled = false;
 
   // Left half-wing (tip to root)
   for (let j = spanwiseResolution - 1; j >= 0; j--) {
@@ -575,6 +634,11 @@ export function solveVlm(
     spanwise_cl.push(clStrip);
     spanwise_chord_m.push(wingMesh.stripChord[j]);
     if (clStrip > max_section_cl) max_section_cl = clStrip;
+    const localClMax =
+      c.cl_max_section + wingMesh.stripFlapWeight[j] * deltaClMaxSec;
+    if (clStrip > localClMax) {
+      is_stalled = true;
+    }
   }
 
   return {
@@ -589,6 +653,6 @@ export function solveVlm(
     spanwise_cl,
     spanwise_chord_m,
     max_section_cl,
-    is_stalled: max_section_cl > c.cl_max_section,
+    is_stalled,
   };
 }
