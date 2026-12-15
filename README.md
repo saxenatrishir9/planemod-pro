@@ -1,29 +1,38 @@
-# PlaneMod Pro
+# PlaneMod Pro v2.0
+
+**Real-Time Browser-Based Conceptual Aircraft Sizing & Aerodynamic Analysis**
+
+**Live App:** [https://planemodpro.vercel.app](https://planemodpro.vercel.app)
 
 ![PlaneMod Pro 3D Cockpit](docs/cockpit.png)
 ![PlaneMod Pro Physics & Formulas](docs/physics.png)
 
-**Interactive 3D Aerodynamics & Vortex Lattice Method (VLM) Studio**
-
-**Live Demo:** [https://planemodpro.vercel.app](https://planemodpro.vercel.app)
-
-PlaneMod Pro is a 100% client-side, zero-backend conceptual aircraft design and aerodynamics workbench anchored to the **Cessna 172S Skyhawk SP**. Every geometry loft, linear-algebra VLM solve, coupled weight loop, and 3D mesh update runs deterministically in the browser in TypeScript.
+PlaneMod Pro is a 100% client-side, zero-backend conceptual aircraft design and aerodynamics sandbox. A coupled TypeScript horseshoe Vortex Lattice Method (VLM) solver, Raymer empirical drag and structural weight buildup, and procedural Three.js / React Three Fiber 3D cockpit execute deterministically in the browser under strict internal SI units.
 
 ---
 
-## Core Capabilities
+## What's New in v2.0 (Core Capabilities)
 
-- **Parametric 3D Cockpit (React Three Fiber + Three.js):** Procedural NACA 4-digit wings, slotted flaps, ailerons, horizontal/vertical tails with trim tab and dorsal fin fillet, PCHIP-lofted Cessna 172S fuselage with Omni-Vision windows, retractable/fixed tricycle landing gear, wing struts, CG/NP telemetry drop-lines, and a dynamic spanwise $c_l(y)$ Lift Ribbon inside an open-bay daytime airport hangar.
-- **Real-Time TypeScript Horseshoe VLM (< 2 ms/eval):** Symmetric Biot-Savart AIC matrix ($N = 96$ panels across main wing + horizontal tail at $z = -0.60\text{ m}$) solved via `Float64Array` Gaussian elimination with partial pivoting, finite-difference $\alpha$ stability derivatives ($C_{m\alpha}$, $x_{NP}$, Static Margin), Raymer $C_{D0}$ buildup, ISA atmosphere, coupled weight snowball loop, Gagg-Farrar piston power lapse, and Breguet range/endurance.
-- **Interactive Analytics & Dual Units:** 6 live KPI cards, flight-envelope alert badges, 3 deferred Plotly charts (Drag Polar, Power Curve, Spanwise Lift Distribution), and an instant **SI / Imperial** display toggle (`strict SI` internally).
-- **Physics & Formulas Workspace:** Full KaTeX equation cards with variable glossaries, live telemetry strips, live 6-case AeroSandbox comparison table, and collapsible general-aviation reference notes.
-- **Shareable Design URLs (`?cfg=`):** Compact diff-based URL-safe base64 state serialization (`encodeDesignToQuery` / `decodeDesignFromQuery`) with strict `INPUT_BOUNDS` validation on load.
+- **Multi-Aircraft Fleet Presets:** Switch cleanly between **Cessna 172S Skyhawk** (Fixed-Pitch, high-wing), **Cirrus SR22 (G6)** (Constant-Speed, composite low-wing), **Schleicher ASK-21** (Unpowered Glider, mid-wing T-tail), and **Pipistrel Velis Electro** (Battery-Electric, high-wing T-tail), or customize wing mount (`high` / `mid` / `low`) and tail layout (`conventional` / `t_tail`).
+- **High-Lift & Field Performance:** Plain, Slotted, and Fowler flap modeling with Glauert VLM zero-lift shift (with $>25^\circ$ saturation), $\Delta C_{L,\max}$, $\Delta C_{D0,\text{flap}}$, $\Delta C_{m,\text{flap}}$, and dry paved-runway Takeoff & Landing ground roll and 50 ft (15.24 m) obstacle distances.
+- **Propulsion & Blade Pitch Physics:** Four propulsion architectures—**Fixed-Pitch** (Gagg-Farrar lapse + speed-ratio RPM/efficiency derate), **Constant-Speed** (governed RPM with live $\beta_{0.75}(V)$ blade pitch twist), **Electric** (constant battery mass, zero altitude power lapse, Wh/kg range & endurance), and **Glider** (zero thrust, sink-rate polar, $L/D$ glide).
+- **Physical Feasibility Guardrails:** Real-time envelope checks for FAR 23 propeller ground clearance ($< 0.18\text{ m}$), 5° bank wingtip and deployed flap ground strike, takeoff rotation tailstrike angle ($< 9^\circ$), $V_{FE}$ flap overspeed, vertical tail volume coefficient $V_v$, material-aware structural AR limits, static margin bounds ($0\text{–}35\%$), Mach $> 0.50$, and wing tank fuel capacity.
+- **Ghost Compare & In-Flight Mode:** Pin any configuration as an immutable Ghost snapshot for side-by-side 3D wireframe overlay, overlaid Drag Polar / Power Curve traces, and semantic KPI deltas; toggle between Hangar inspection and dynamic In-Flight mode with altitude-reactive sky, slipstream streaks, and an alias-safe procedural motion-blur prop disc.
+- **Live Physics & Formulas Reference:** 12 interactive KaTeX equation modules pulling live, unit-converted solver values across **SI** and **Imperial** displays alongside a live 6-case MIT AeroSandbox validation table.
+
+---
+
+## Aerodynamic Modeling & Engineering Honesty Note
+
+- **Airfoil Camber Proxy vs. Production Sections:** The thin-airfoil VLM evaluates closed-form NACA 4-digit camber slopes ($dz/dx$) at 3/4-chord collocation points as calibrated aerodynamic proxies for proprietary or tabulated production airfoils—including the Cirrus SR22 **John Roncz** wing section, the ASK-21 blended **Wortmann FX S02-196 (root) $\to$ FX 60-126 (tip)** sections, and the Velis Electro **IMD 029-b** section (while the Cessna 172S uses a direct analytical **NACA 2412** match). Real airfoil thickness ($t/c$) and laminar boundary-layer drag reductions are captured separately via the Raymer form factor ($FF_w$) and preset-specific laminar scaling ($k_{\text{lam}}$).
+- **Linear Potential Flow & Symmetric VLM:** The VLM solves steady symmetric longitudinal flight ($N = 96$ panels across main wing + horizontal tail) using `Float64Array` Gaussian elimination with partial pivoting. Stall is flagged heuristically where spanwise $c_l(y) > c_{l,\max}$ rather than solving separated post-stall Navier-Stokes flow.
+- **Stall Speed & Tail Reference Convention:** Stall speeds ($V_{S1}$ / $V_{S0}$) are computed internally as altitude True Airspeed (TAS) and presented in the primary cockpit KPI as sea-level equivalent airspeed ($\text{EAS} = \text{TAS}\sqrt{\rho/\rho_0}$). Tail areas ($S_h$, $S_v$) include both fixed stabilizers and movable control surfaces.
 
 ---
 
 ## Validation vs. MIT AeroSandbox
 
-All solver equations execute in pure TypeScript (`src/physics/`) and are verified by Vitest against offline reference solutions generated by [benchmark/generate_truth.py](benchmark/generate_truth.py) using MIT **AeroSandbox** and locked in [benchmark/benchmark_cases.json](benchmark/benchmark_cases.json) (~0.03–0.39% $C_L$ agreement, < 0.8% $C_{Di}$ agreement):
+Reference checks in [benchmark/benchmark_cases.json](benchmark/benchmark_cases.json) (generated via [benchmark/generate_truth.py](benchmark/generate_truth.py) using MIT **AeroSandbox**) verify solver parity (~0.03–0.39% $C_L$ agreement, $< 0.8\%$ $C_{Di}$ agreement):
 
 | Scenario | MTOW (kg) | $C_{D0}$ | $C_L$ (TS / ASB) | $C_{Di}$ (TS / ASB) | $L/D$ (TS / ASB) | Static Margin (TS / ASB) | Range (km, TS / ASB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -34,35 +43,13 @@ All solver equations execute in pure TypeScript (`src/physics/`) and are verifie
 | `c172s_retractable_gear` | 1157.21 | 0.02109 | 0.3271 / 0.3282 | 0.00439 / 0.00436 | 12.839 / 12.899 | 21.9% / 21.8% | 1537.2 / 1544.4 |
 | `c172s_unstable_tail` | 1147.13 | 0.02977 | 0.3203 / 0.3216 | 0.00421 / 0.00418 | 9.427 / 9.473 | -14.2% / -14.1% | 1139.2 / 1144.7 |
 
-- **Automated Test Coverage (`244` Vitest tests):** 16 AeroSandbox benchmark, stall/stability flag, sweep, and `< 10 ms` performance tests + 24 extreme bound-corner tests + 200 seeded pseudo-random fuzz tests (`NaN`/`Infinity` checks across `analyze`, `sweepDragPolar`, and `sweepPowerCurve`) + 4 URL `?cfg=` serialization tests.
-
 ---
 
-## Baseline Aircraft Provenance
+## Tech Stack & Verification
 
-Baseline geometry, mass, and propulsion inputs are anchored to the **Cessna 172S Skyhawk SP Pilot's Operating Handbook (POH)** and **Jane's All the World's Aircraft**:
-
-- **Full Tail Planform Areas:** Tail reference areas include both fixed stabilizers and movable control surfaces:
-  - Horizontal Tail ($S_h$): **3.35 m²** ($21.56\text{ ft}^2$ stabilizer + $14.53\text{ ft}^2$ elevators = $36.09\text{ ft}^2$)
-  - Vertical Tail ($S_v$): **1.73 m²** ($11.24\text{ ft}^2$ fin + $7.43\text{ ft}^2$ rudder = $18.67\text{ ft}^2$)
-- **Clean Stall Convention ($V_{S1}$):** The internal solver computes altitude True Airspeed ($V_{S1,\text{TAS}}$) using a 3D $C_{L,\max}$ estimate ($0.90\,c_{l,\max}\cos\Lambda_{c/4}$); the cockpit KPI displays sea-level equivalent airspeed ($V_{S1,\text{EAS}} = V_{S1,\text{TAS}}\sqrt{\rho / \rho_0} \approx 53\text{–}56\text{ kt}$, matching the C172S POH clean stall KCAS) with altitude TAS in the subtitle.
-
----
-
-## V1 Scope & Limitations
-
-- **Symmetric Longitudinal VLM Only:** Solves steady symmetric flight ($\beta = 0$, $p = q = r = 0$) over the main wing and horizontal tail. Lateral-directional derivatives ($C_{Y\beta}, C_{l\beta}, C_{n\beta}$), vertical-tail lift, and fuselage/prop-wash interference in the VLM are not modeled in V1.
-- **Clean-Wing Aerodynamics:** While flaps, ailerons, elevators, trim tab, and rudder are rendered as distinct parametric 3D meshes, the V1 VLM evaluates the clean-wing/neutral-tail configuration without active control-surface deflection physics ($\delta_f, \delta_e, \delta_a, \delta_r$).
-- **Linear Potential Flow:** VLM assumes inviscid, attached, incompressible potential flow; stall is flagged heuristically when local section $c_l(y) > c_{l,\max}$ rather than modeling post-stall separated flow.
-- **Procedural 3D Geometry:** All aircraft surfaces, hangar structures, and maintenance props are generated procedurally in Three.js (`BufferGeometry`) from `AircraftConfig` with zero external `.glb`/`.obj`/HDRI downloads.
-
----
-
-## Tech Stack & Local Development
-
-- **Core:** Vite 8, React 19, TypeScript, Zustand, Tailwind CSS v4
-- **3D & Visualization:** Three.js, `@react-three/fiber`, `@react-three/drei`, `plotly.js-basic-dist-min`, `katex`
-- **Verification:** Vitest, Oxlint
+- **Core:** React 19, TypeScript, Vite, Zustand, Tailwind CSS
+- **3D & Analytics:** Three.js, `@react-three/fiber`, `@react-three/drei`, Plotly (`plotly.js-basic-dist-min`), KaTeX
+- **Testing & Quality:** Vitest, Oxlint — **303 automated unit & physics audit tests** across 4 suites (`physics.test.ts`, `audit.test.ts`, `ghostCompare.test.ts`, `urlState.test.ts`) covering AeroSandbox validation, aerodynamic monotonicity sweeps, extreme bound fuzzing, M3 guardrails, Ghost Compare deltas, and backward-compatible `?cfg=` URL state.
 
 ```bash
 # Install dependencies
@@ -71,7 +58,7 @@ npm install
 # Start local dev server
 npm run dev
 
-# Run full Vitest suite (benchmarks + 224 fuzz tests + URL serialization)
+# Run full Vitest suite (303 tests)
 npx vitest run
 
 # Run linter
