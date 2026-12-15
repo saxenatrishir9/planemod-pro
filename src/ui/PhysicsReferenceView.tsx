@@ -3,13 +3,19 @@ import benchmarkData from '../../benchmark/benchmark_cases.json';
 import { analyze } from '../physics/analyze.ts';
 import {
   effectiveBatteryMassKg,
+  getPresetDragProfile,
+  getPresetWeightAnchor,
   glauertFlapEffectiveness,
 } from '../physics/empirical.ts';
-import type {
-  AircraftConfig,
-  FlightState,
-  FullAircraftInput,
+import { computeGuardrailMetrics } from '../physics/guardrails.ts';
+import { getAircraftPreset } from '../physics/presets.ts';
+import {
+  MATERIAL_FACTORS,
+  type AircraftConfig,
+  type FlightState,
+  type FullAircraftInput,
 } from '../physics/types.ts';
+import { computePropellerDisplayState } from '../scene/propellerModel.ts';
 import { useAircraftStore } from '../store/useAircraftStore.ts';
 import { MathFormula } from './MathFormula.tsx';
 import { formatQuantity, toDisplay, unitLabel } from './units.ts';
@@ -86,7 +92,7 @@ function EquationCard({
         </div>
 
         {/* KaTeX Equations */}
-        <div className="mt-3 max-w-full min-w-0 space-y-1.5 overflow-x-auto rounded-lg border border-slate-800/90 bg-slate-950/70 px-3 py-2 text-xs">
+        <div className="mt-3 max-w-full min-w-0 space-y-1.5 overflow-x-auto rounded-lg border border-slate-800/90 bg-slate-950/70 px-2.5 py-2 text-[11px] sm:px-3 sm:text-xs">
           {equations.map((tex, i) => (
             <MathFormula key={i} tex={tex} displayMode />
           ))}
@@ -152,6 +158,25 @@ export function PhysicsReferenceView() {
 
   const vStallEas =
     output.v_stall_ms * Math.sqrt(output.atmosphere.rho / 1.225);
+  const activePreset = getAircraftPreset(config.presetId);
+  const weightAnchor = getPresetWeightAnchor(config.presetId);
+  const dragProf = getPresetDragProfile(config.presetId);
+  const propDisplay = computePropellerDisplayState(config, flight, 'flight');
+  const guardrailMetrics = computeGuardrailMetrics(
+    config,
+    output.wing,
+    output.weights,
+    {
+      static_margin: output.static_margin,
+      mach: output.mach,
+      atmosphere: output.atmosphere,
+    },
+    flight,
+  );
+  const oswaldEff =
+    output.cdi > 1e-6
+      ? (output.cl * output.cl) / (Math.PI * output.wing.ar * output.cdi)
+      : 0;
 
   const benchmarkRows = useMemo(() => {
     const cases = (benchmarkData as { cases: BenchmarkCase[] }).cases;
@@ -202,7 +227,7 @@ export function PhysicsReferenceView() {
               Section 1 — Active Solver Equations
             </h3>
             <span className="text-[11px] text-slate-500">
-              10 Coupled Modules · Real-time Telemetry ({unitSystem === 'si' ? 'SI' : 'Imperial'})
+              12 Coupled Modules · Real-time Telemetry ({unitSystem === 'si' ? 'SI' : 'Imperial'})
             </span>
           </div>
 
@@ -213,14 +238,15 @@ export function PhysicsReferenceView() {
               title="ISA Standard Atmosphere"
               subtitle="Troposphere lapse & stratosphere isothermal pressure + Sutherland viscosity"
               equations={[
-                String.raw`T = \begin{cases} T_0 - L\,h & h \le 11{,}000\text{ m} \\ 216.65\text{ K} & h > 11{,}000\text{ m} \end{cases}, \quad P = \begin{cases} P_0 \left(\frac{T}{T_0}\right)^{\frac{g_0}{R\,L}} & h \le 11{,}000\text{ m} \\ P_{11}\exp\!\left(-\frac{g_0(h-11{,}000)}{R\,T}\right) & h > 11{,}000\text{ m} \end{cases}`,
+                String.raw`T = \begin{cases} T_0 - L\,h & h \le 11{,}000\text{ m} \\ 216.65\text{ K} & h > 11{,}000\text{ m} \end{cases}`,
+                String.raw`P = \begin{cases} P_0 \left(\frac{T}{T_0}\right)^{\frac{g_0}{R\,L}} & h \le 11{,}000\text{ m} \\ P_{11}\exp\!\left(-\frac{g_0(h-11{,}000)}{R\,T}\right) & h > 11{,}000\text{ m} \end{cases}`,
                 String.raw`\rho = \frac{P}{R\,T}, \quad \mu = 1.716\times 10^{-5}\left(\frac{T}{273.15}\right)^{1.5}\frac{273.15 + 110.4}{T + 110.4}`,
               ]}
               glossary={[
                 { sym: 'T_0, P_0', desc: 'Sea-level ISA', unit: unitSystem === 'si' ? '288.15 K, 101.3 kPa' : '59.0 °F, 14.70 psi' },
-                { sym: 'L', desc: 'Lapse rate', unit: '0.0065 K/m' },
+                { sym: 'L', desc: 'Lapse rate', unit: unitSystem === 'si' ? '0.0065 K/m' : '3.57 °F/1k ft' },
                 { sym: '\\rho', desc: 'Air density', unit: unitSystem === 'si' ? 'kg/m³' : 'slug/ft³' },
-                { sym: '\\mu', desc: 'Dynamic viscosity', unit: 'Pa·s' },
+                { sym: 'a', desc: 'Speed of sound', unit: unitLabel('airspeed', unitSystem) },
               ]}
               liveValues={[
                 {
@@ -243,6 +269,10 @@ export function PhysicsReferenceView() {
                     unitSystem === 'si'
                       ? `${output.atmosphere.rho.toFixed(4)} kg/m³`
                       : `${(output.atmosphere.rho * 0.00194032033).toFixed(5)} slug/ft³`,
+                },
+                {
+                  label: 'a',
+                  value: formatQuantity(output.atmosphere.a_ms, 'airspeed', unitSystem, 1),
                 },
                 { label: 'Mach', value: output.mach.toFixed(3) },
               ]}
@@ -275,63 +305,88 @@ export function PhysicsReferenceView() {
             />
 
             {/* 03. Coupled Weight Snowball Loop */}
-            <EquationCard
-              index={3}
-              title="Coupled Weight Snowball Loop"
-              subtitle={`Baseline-anchored C172S empty mass (${formatQuantity(743.01, 'mass', unitSystem, 0)}) scaled with Raymer exponents`}
-              equations={[
-                String.raw`m_w = k_{\text{mat}}\,105\left(\frac{S}{S_0}\right)^{0.758}\left(\frac{AR}{AR_0}\right)^{0.60}\left(\frac{1}{\cos\Lambda_{c/4}}\right)^{0.90}\left(\frac{(t/c)_0}{t/c}\right)^{0.30}\left(\frac{N_z m_{\text{tot}}}{N_{z,0} m_{\text{tot},0}}\right)^{0.49}`,
+            {(() => {
+              const baseEmptyKg =
+                weightAnchor.wingBaseKg +
+                weightAnchor.fusBaseKg +
+                weightAnchor.tailBaseKg +
+                weightAnchor.propBaseKg +
+                weightAnchor.sysBaseKg;
+              const kMatRel = MATERIAL_FACTORS[config.material] / weightAnchor.kMatBase;
+              const energyFormula =
                 config.propulsionType === 'electric'
-                  ? String.raw`m_{\text{empty}} = m_w + m_{\text{fus}} + m_{\text{tail}} + m_{\text{prop}} + m_{\text{sys}}, \quad m_{\text{tot}}^{(k+1)} = m_{\text{empty}}^{(k)} + m_{\text{batt}} + m_{\text{pay}}`
-                  : String.raw`m_{\text{empty}} = m_w + m_{\text{fus}} + m_{\text{tail}} + m_{\text{prop}} + m_{\text{sys}}, \quad m_{\text{tot}}^{(k+1)} = m_{\text{empty}}^{(k)} + m_{\text{fuel}} + m_{\text{pay}}`,
-              ]}
-              glossary={[
-                { sym: 'k_{\\text{mat}}', desc: 'Material factor', unit: '0.85–1.10' },
-                { sym: 'N_z', desc: 'Ultimate load', unit: `${config.ult_load_factor.toFixed(1)} g` },
-                { sym: 'm_{\\text{empty}}', desc: 'Empty mass', unit: unitLabel('mass', unitSystem) },
-                { sym: 'm_{\\text{tot}}', desc: 'Takeoff mass', unit: unitLabel('mass', unitSystem) },
-              ]}
-              liveValues={[
-                { label: 'Material', value: config.material.toUpperCase() },
-                { label: 'm_wing', value: formatQuantity(output.weights.m_wing_kg, 'mass', unitSystem, 0) },
-                { label: 'm_empty', value: formatQuantity(output.weights.m_empty_kg, 'mass', unitSystem, 0) },
-                { label: 'MTOW', value: formatQuantity(output.weights.m_tot_kg, 'mass', unitSystem, 1) },
-              ]}
-            />
+                  ? String.raw`m_{\text{tot}}^{(k+1)} = m_{\text{empty}}^{(k)} + m_{\text{batt}} + m_{\text{pay}}`
+                  : config.propulsionType === 'glider'
+                    ? String.raw`m_{\text{tot}}^{(k+1)} = m_{\text{empty}}^{(k)} + m_{\text{pay}}`
+                    : String.raw`m_{\text{tot}}^{(k+1)} = m_{\text{empty}}^{(k)} + m_{\text{fuel}} + m_{\text{pay}}`;
+              return (
+                <EquationCard
+                  index={3}
+                  title="Coupled Weight Snowball Loop"
+                  subtitle={`Anchored to ${activePreset.shortName} empty mass (${formatQuantity(baseEmptyKg, 'mass', unitSystem, 0)}) scaled via Raymer exponents`}
+                  equations={[
+                    String.raw`m_w = \frac{k_{\text{mat}}}{k_{\text{mat},0}} m_{w,0}\left(\frac{S}{S_0}\right)^{0.758}\left(\frac{AR}{AR_0}\right)^{0.60}\left(\frac{1}{\cos\Lambda_{c/4}}\right)^{0.90}\left(\frac{(t/c)_0}{t/c}\right)^{0.30}\left(\frac{N_z m_{\text{tot}}}{N_{z,0} m_{\text{tot},0}}\right)^{0.49}`,
+                    String.raw`m_{\text{empty}} = m_w + m_{\text{fus}} + m_{\text{tail}} + m_{\text{prop}} + m_{\text{sys}}, \quad ${energyFormula}`,
+                  ]}
+                  glossary={[
+                    { sym: 'k_{\\text{mat}}/k_0', desc: 'Relative material', unit: `${kMatRel.toFixed(2)}×` },
+                    { sym: 'm_{w,0}', desc: `${activePreset.shortName} wing base`, unit: formatQuantity(weightAnchor.wingBaseKg, 'mass', unitSystem, 0) },
+                    { sym: 'N_z', desc: 'Ultimate load', unit: `${config.ult_load_factor.toFixed(1)} g` },
+                    { sym: 'm_{\\text{tot}}', desc: 'Takeoff mass', unit: unitLabel('mass', unitSystem) },
+                  ]}
+                  liveValues={[
+                    { label: 'Material', value: `${config.material.toUpperCase()} (${kMatRel.toFixed(2)}×)` },
+                    { label: 'm_wing', value: formatQuantity(output.weights.m_wing_kg, 'mass', unitSystem, 0) },
+                    { label: 'm_empty', value: formatQuantity(output.weights.m_empty_kg, 'mass', unitSystem, 0) },
+                    { label: 'MTOW', value: formatQuantity(output.weights.m_tot_kg, 'mass', unitSystem, 1) },
+                  ]}
+                />
+              );
+            })()}
 
             {/* 04. Raymer Component Parasite Drag Buildup */}
-            <EquationCard
-              index={4}
-              title="Raymer Parasite Drag Buildup"
-              subtitle="Turbulent skin friction, form factors, Torenbeek wetted area, D/q, and flap drag"
-              equations={[
-                String.raw`C_{f,i} = \frac{0.455}{\left(\log_{10}\max(Re_i, 10^4)\right)^{2.58}(1 + 0.144M^2)^{0.65}}, \quad FF_w = \left(1 + \frac{0.6}{(x/c)_m}\frac{t}{c} + 100\left(\frac{t}{c}\right)^4\right)M_{\text{sweep}}`,
-                String.raw`C_{D0} = \frac{1.07}{S}\sum_i C_{f,i}\,FF_i\,Q_i\,S_{\text{wet},i} + \frac{(D/q)_{\text{gear}} + 0.045 + 0.040}{S} + \Delta C_{D0,\text{flap}}`,
-              ]}
-              glossary={[
-                { sym: 'C_{f,i}', desc: 'Skin friction (Eq 12.27)', unit: '–' },
-                { sym: 'FF_i, Q_i', desc: 'Form & interference', unit: '–' },
-                { sym: 'S_{\\text{wet},i}', desc: 'Wetted area', unit: unitLabel('area', unitSystem) },
-                { sym: '(D/q)_{\\text{gear}}', desc: 'Gear drag area', unit: formatQuantity(config.retractable_gear ? 0 : 0.162, 'area', unitSystem, 2) },
-              ]}
-              liveValues={[
-                { label: 'CD0', value: output.cd0.toFixed(5) },
-                { label: 'ΔCD0,flap', value: output.delta_cd0_flap.toFixed(5) },
-                {
-                  label: 'Gear',
-                  value: config.retractable_gear
-                    ? 'Retracted (0)'
-                    : `Fixed (${formatQuantity(0.162, 'area', unitSystem, 2)})`,
-                },
-                {
-                  label: 'Drag',
-                  value:
-                    unitSystem === 'si'
-                      ? `${output.drag_n.toFixed(1)} N`
-                      : `${(output.drag_n * 0.2248089431).toFixed(1)} lbf`,
-                },
-              ]}
-            />
+            {(() => {
+              const fGear = config.retractable_gear ? 0.0 : dragProf.gearDragArea;
+              const fStrut =
+                (config.wingMount ?? 'high') === 'low' ? 0.0 : dragProf.strutDragArea;
+              const fCool =
+                config.propulsionType === 'glider' ? 0.0 : dragProf.coolingDragArea;
+              return (
+                <EquationCard
+                  index={4}
+                  title="Raymer Parasite Drag Buildup"
+                  subtitle="Turbulent skin friction, form factors, Torenbeek wetted area, D/q, and flap drag"
+                  equations={[
+                    String.raw`C_{f,i} = \frac{0.455}{\left(\log_{10}\max(Re_i, 10^4)\right)^{2.58}(1 + 0.144M^2)^{0.65}}`,
+                    String.raw`FF_w = \left(1 + \frac{0.6}{(x/c)_m}\frac{t}{c} + 100\left(\frac{t}{c}\right)^4\right)M_{\text{sweep}}`,
+                    String.raw`C_{D0} = \frac{1.07\,k_{\text{lam}}}{S}\sum_i C_{f,i}\,FF_i\,Q_i\,S_{\text{wet},i} + \frac{(D/q)_{\text{gear}} + (D/q)_{\text{strut}} + (D/q)_{\text{cool}}}{S} + \Delta C_{D0,\text{flap}}`,
+                  ]}
+                  glossary={[
+                    { sym: 'k_{\\text{lam}}', desc: `${activePreset.shortName} laminar scale`, unit: dragProf.laminarScale.toFixed(2) },
+                    { sym: 'FF_i, Q_i', desc: 'Form & interference', unit: '–' },
+                    { sym: '(D/q)_{\\text{gear}}', desc: 'Gear drag area', unit: formatQuantity(fGear, 'area', unitSystem, 3) },
+                    { sym: '(D/q)_{\\text{s+c}}', desc: 'Strut + cooling', unit: formatQuantity(fStrut + fCool, 'area', unitSystem, 3) },
+                  ]}
+                  liveValues={[
+                    { label: 'CD0', value: output.cd0.toFixed(5) },
+                    { label: 'ΔCD0,flap', value: output.delta_cd0_flap.toFixed(5) },
+                    {
+                      label: 'Gear',
+                      value: config.retractable_gear
+                        ? 'Retracted (0)'
+                        : `Fixed (${formatQuantity(fGear, 'area', unitSystem, 3)})`,
+                    },
+                    {
+                      label: 'Drag',
+                      value:
+                        unitSystem === 'si'
+                          ? `${output.drag_n.toFixed(1)} N`
+                          : `${(output.drag_n * 0.2248089431).toFixed(1)} lbf`,
+                    },
+                  ]}
+                />
+              );
+            })()}
 
             {/* 05. Horseshoe Vortex Lattice Method */}
             <EquationCard
@@ -340,17 +395,18 @@ export function PhysicsReferenceView() {
               subtitle="Symmetric Biot-Savart AIC matrix (N=96) over wing + H-tail with NACA + flap slopes"
               equations={[
                 String.raw`\mathbf{v}_{AB}(\mathbf{P}) = \frac{\Gamma}{4\pi}\frac{(r_1 + r_2)(\mathbf{r}_1 \times \mathbf{r}_2)}{r_1 r_2(r_1 r_2 + \mathbf{r}_1\cdot\mathbf{r}_2) + \epsilon^2}, \quad \sum_{k=1}^{N} A_{ik}\Gamma_k = -\mathbf{V}_\infty\cdot\mathbf{n}_i`,
-                String.raw`\mathbf{F}_i = \rho\,\Gamma_i\left(\mathbf{V}_{\text{tot}}(\mathbf{x}_{v,i}) \times \mathbf{dl}_i\right), \quad C_L = \frac{L}{q_\infty S}, \quad C_{Di} = \frac{D_i}{q_\infty S}`,
+                String.raw`\mathbf{F}_i = \rho\,\Gamma_i\left(\mathbf{V}_{\text{tot}}(\mathbf{x}_{v,i}) \times \mathbf{dl}_i\right), \quad C_L = \frac{L}{q_\infty S}, \quad C_{Di} = \frac{D_i}{q_\infty S}, \quad e_{\text{eff}} = \frac{C_L^2}{\pi\,AR\,C_{Di}}`,
               ]}
               glossary={[
                 { sym: '\\Gamma_k', desc: 'Horseshoe strength', unit: unitSystem === 'si' ? 'm²/s' : 'ft²/s' },
                 { sym: '\\mathbf{n}_i', desc: 'Cambered panel normal', unit: '–' },
                 { sym: 'C_L, C_{Di}', desc: 'Lift & induced drag', unit: '–' },
-                { sym: 'c_l(y)', desc: 'Spanwise section lift', unit: '–' },
+                { sym: 'e_{\\text{eff}}', desc: 'Oswald span eff.', unit: oswaldEff > 0 ? oswaldEff.toFixed(3) : '—' },
               ]}
               liveValues={[
                 { label: 'CL', value: output.cl.toFixed(4) },
                 { label: 'CDi', value: output.cdi.toFixed(5) },
+                { label: 'e_eff', value: oswaldEff > 0 ? oswaldEff.toFixed(3) : '—' },
                 { label: 'L/D', value: output.ld_ratio.toFixed(2) },
                 { label: 'Max c_l(y)', value: `${output.max_section_cl.toFixed(3)} / ${config.cl_max_section.toFixed(2)}` },
               ]}
@@ -367,13 +423,14 @@ export function PhysicsReferenceView() {
                   equations={[
                     String.raw`\theta_f = \arccos\!\left(2\frac{c_f}{c}-1\right), \quad \tau = 1 - \frac{\theta_f - \sin\theta_f}{\pi}, \quad \Delta\alpha_{0L} = -\eta_f\,\tau\,\delta_{\text{eff}}`,
                     String.raw`\delta_{\text{eff}} = \begin{cases} \delta_f & \delta_f \le 25^\circ \\ 25^\circ + 12^\circ\tanh\!\left(\frac{\delta_f - 25^\circ}{12^\circ}\right) & \delta_f > 25^\circ \end{cases}`,
-                    String.raw`\Delta C_{L,\max} = 0.9\,\Delta c_{l,\max,\text{ref}}\,f(\delta_f)\left(\frac{S_{\text{flap}}}{S}\right)\cos\Lambda_{hl}, \quad \Delta C_{D0,\text{flap}} = K_d\left(\frac{c_f}{c}\right)^{1.38}\left(\frac{S_{\text{flap}}}{S}\right)\sin^2\delta_f`,
+                    String.raw`\Delta C_{L,\max} = 0.9\,\Delta c_{l,\max,\text{ref}}\,\frac{\tanh(\delta_f/22^\circ)}{\tanh(30^\circ/22^\circ)}\frac{\tau}{\tau_{0.25}}\left(\frac{S_{\text{flap}}}{S}\right)\cos\Lambda_{hl}`,
+                    String.raw`\Delta C_{D0,\text{flap}} = K_d\left(\frac{c_f}{c}\right)^{1.38}\left(\frac{S_{\text{flap}}}{S}\right)\sin^2\delta_f`,
                     String.raw`\Delta C_{m,\text{flap}} = -k_F\sin\theta_f\!\left(1-\frac{c_f}{c}\right)\eta_f\,\delta_{\text{eff}}\left(\frac{S_{\text{flap}}}{S}\right)\frac{\bar{c}_{\text{flap}}}{\bar{c}}`,
                   ]}
                   glossary={[
                     { sym: '\\tau(c_f/c)', desc: 'Glauert effectiveness', unit: `${tau.toFixed(3)}` },
                     { sym: '\\eta_f', desc: 'Hinge eff. (P/S/F)', unit: '0.60 / 0.78 / 0.88' },
-                    { sym: 'k_F', desc: 'Fowler moment mult.', unit: '1.25 F / 1.00 P,S' },
+                    { sym: 'K_d', desc: 'Drag factor (P/S/F)', unit: '1.80 / 1.50 / 1.65' },
                     { sym: 'C_{L,\\max,3D}', desc: 'Flapped 3D CL_max', unit: `${output.cl_max_3d.toFixed(3)}` },
                   ]}
                   liveValues={[
@@ -410,22 +467,28 @@ export function PhysicsReferenceView() {
               ]}
             />
 
-            {/* 08. Propulsion, Stall & Climb / Sink Rate (Dynamic by propulsionType) */}
+            {/* 08. Propulsion, Stall, Blade Pitch & Climb / Sink Rate (Dynamic by propulsionType) */}
             {(() => {
               const pMode = config.propulsionType;
               const stallLabel = config.flapDeflectionDeg > 0 ? 'V_S0' : 'V_S1';
               const vDesDisp = formatQuantity(config.propDesignCruiseMs, 'airspeed', unitSystem, 1);
+              const rV = Math.min(
+                1.0,
+                Math.max(0.25, flight.airspeed_ms / Math.max(config.propDesignCruiseMs, 1.0)),
+              );
+              const kEta = pMode === 'fixed_pitch' ? Math.pow(rV, 0.57) : Math.pow(rV, 0.44);
 
               let subtitle = '';
-              let eq1 = '';
-              let eq2 = '';
+              let equations: string[] = [];
               let modeGlossary: GlossaryEntry[] = [];
               let modeLive: LiveChip[] = [];
 
               if (pMode === 'glider') {
                 subtitle = 'Unpowered sailplane equilibrium: zero shaft power, clean sink rate, and glide ratio';
-                eq1 = String.raw`P_{\text{shaft}} = 0, \quad P_{\text{avail}} = 0, \quad V_{\text{sink}} = \frac{P_{\text{req}}}{W} = \frac{D\,V}{W} = -\text{RoC}`;
-                eq2 = String.raw`\frac{L}{D} = \frac{C_L}{C_D}, \quad V_{S,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,(0.90\,c_{l,\max}\cos\Lambda_{c/4} + \Delta C_{L,\max})}}`;
+                equations = [
+                  String.raw`P_{\text{shaft}} = 0, \quad P_{\text{avail}} = 0, \quad V_{\text{sink}} = \frac{P_{\text{req}}}{W} = \frac{D\,V}{W} = -\text{RoC}`,
+                  String.raw`\frac{L}{D} = \frac{C_L}{C_D}, \quad V_{S,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,C_{L,\max,3D}}}`,
+                ];
                 modeGlossary = [
                   { sym: 'V_{\\text{sink}}', desc: 'Sink rate', unit: unitLabel('roc', unitSystem) },
                   { sym: 'L/D', desc: 'Glide ratio', unit: '–' },
@@ -439,50 +502,59 @@ export function PhysicsReferenceView() {
                   { label: `${stallLabel} (TAS)`, value: formatQuantity(output.v_stall_ms, 'airspeed', unitSystem, 1) },
                 ];
               } else if (pMode === 'electric') {
-                subtitle = 'Zero altitude power lapse, smooth low-speed prop roll-off (k_η = r_V^0.44), V_S, and RoC';
-                eq1 = String.raw`P_{\text{shaft}} = P_{\max,0}\;\text{(no altitude lapse)}, \quad P_{\text{avail}} = \eta_p\,r_V^{0.44}\,P_{\text{shaft}}`;
-                eq2 = String.raw`r_V = \text{clamp}\!\left(\frac{V}{V_{\text{des}}},\,0.25,\,1.0\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}, \quad V_{S,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,C_{L,\max,3D}}}`;
+                subtitle = 'Zero altitude lapse, low-speed η_p roll-off (r_V^0.44), fixed β_0.75, V_S, and RoC';
+                equations = [
+                  String.raw`P_{\text{shaft}} = P_{\max,0}, \quad P_{\text{avail}} = \eta_p\,r_V^{0.44}\,P_{\text{shaft}}, \quad r_V = \text{clamp}\!\left(\frac{V}{V_{\text{des}}},\,0.25,\,1.0\right)`,
+                  String.raw`\beta_{0.75} = \text{clamp}\!\left(\arctan\!\frac{V_{\text{des}}}{V_{\text{tip},75}} + 3^\circ,\,18^\circ,\,28^\circ\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}`,
+                ];
                 modeGlossary = [
                   { sym: 'P_{\\max,0}', desc: 'Rated shaft power', unit: unitLabel('power', unitSystem) },
                   { sym: 'V_{\\text{des}}', desc: 'Design cruise', unit: vDesDisp },
-                  { sym: '\\text{RoC}', desc: 'Rate of climb', unit: unitLabel('roc', unitSystem) },
+                  { sym: '\\beta_{0.75}', desc: 'Locked blade pitch', unit: `${propDisplay.beta75Deg.toFixed(1)}°` },
                   { sym: `${stallLabel}`, desc: 'Stall (EAS)', unit: unitLabel('airspeed', unitSystem) },
                 ];
                 modeLive = [
                   { label: 'P_shaft', value: formatQuantity(output.p_shaft_w, 'power', unitSystem, 1) },
                   { label: 'P_avail', value: formatQuantity(output.p_avail_w, 'power', unitSystem, 1) },
+                  { label: 'k_η', value: kEta.toFixed(3) },
                   { label: 'RoC', value: formatQuantity(output.roc_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0) },
                   { label: `${stallLabel} (EAS)`, value: formatQuantity(vStallEas, 'airspeed', unitSystem, 1) },
                 ];
               } else if (pMode === 'constant_speed') {
-                subtitle = 'Gagg-Farrar lapse, 100% governed shaft RPM, low-speed η_p roll-off (r_V^0.44), and RoC';
-                eq1 = String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right), \quad P_{\text{avail}} = \eta_p\,r_V^{0.44}\,P_{\text{shaft}}`;
-                eq2 = String.raw`r_V = \text{clamp}\!\left(\frac{V}{V_{\text{des}}},\,0.25,\,1.0\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}, \quad V_{S,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,C_{L,\max,3D}}}`;
+                subtitle = 'Gagg-Farrar lapse, governed RPM, dynamic β_0.75(V), low-speed roll-off, and RoC';
+                equations = [
+                  String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right), \quad P_{\text{avail}} = \eta_p\,r_V^{0.44}\,P_{\text{shaft}}`,
+                  String.raw`\beta_{0.75}(V) = \text{clamp}\!\left(\arctan\!\frac{V}{V_{\text{tip},75}} + 6^\circ,\,14^\circ,\,40^\circ\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}`,
+                ];
                 modeGlossary = [
                   { sym: '\\eta_p', desc: 'Cruise prop eff.', unit: config.prop_efficiency.toFixed(2) },
                   { sym: 'V_{\\text{des}}', desc: 'Design cruise', unit: vDesDisp },
-                  { sym: '\\text{RoC}', desc: 'Rate of climb', unit: unitLabel('roc', unitSystem) },
+                  { sym: '\\beta_{0.75}', desc: 'Governed pitch', unit: `${propDisplay.beta75Deg.toFixed(1)}°` },
                   { sym: `${stallLabel}`, desc: 'Stall (EAS)', unit: unitLabel('airspeed', unitSystem) },
                 ];
                 modeLive = [
                   { label: 'P_shaft', value: formatQuantity(output.p_shaft_w, 'power', unitSystem, 1) },
                   { label: 'P_avail', value: formatQuantity(output.p_avail_w, 'power', unitSystem, 1) },
+                  { label: 'β_0.75', value: `${propDisplay.beta75Deg.toFixed(1)}°` },
                   { label: 'RoC', value: formatQuantity(output.roc_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0) },
                   { label: `${stallLabel} (EAS)`, value: formatQuantity(vStallEas, 'airspeed', unitSystem, 1) },
                 ];
               } else {
-                subtitle = 'Gagg-Farrar lapse, fixed-pitch RPM & advance-ratio derate around V_des, V_S, and RoC';
-                eq1 = String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right)(0.78 + 0.22\,r_V), \quad P_{\text{avail}} = \eta_p\,r_V^{0.57}\,P_{\text{shaft}}`;
-                eq2 = String.raw`r_V = \text{clamp}\!\left(\frac{V}{V_{\text{des}}},\,0.25,\,1.0\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}, \quad V_{S,\text{EAS}} = \sqrt{\frac{2W}{\rho_0 S\,C_{L,\max,3D}}}`;
+                subtitle = 'Gagg-Farrar lapse, fixed-pitch RPM & advance-ratio derate, locked β_0.75, and RoC';
+                equations = [
+                  String.raw`P_{\text{shaft}} = P_{\max,0}\max\!\left(0,\,\frac{\rho/\rho_0 - 0.12}{0.88}\right)(0.78 + 0.22\,r_V), \quad P_{\text{avail}} = \eta_p\,r_V^{0.57}\,P_{\text{shaft}}`,
+                  String.raw`\beta_{0.75} = \text{clamp}\!\left(\arctan\!\frac{V_{\text{des}}}{V_{\text{tip},75}} + 3^\circ,\,18^\circ,\,28^\circ\right), \quad \text{RoC} = \frac{P_{\text{avail}} - D\,V}{W}`,
+                ];
                 modeGlossary = [
                   { sym: '\\eta_p', desc: 'Cruise prop eff.', unit: config.prop_efficiency.toFixed(2) },
                   { sym: 'V_{\\text{des}}', desc: 'Design cruise', unit: vDesDisp },
-                  { sym: '\\text{RoC}', desc: 'Rate of climb', unit: unitLabel('roc', unitSystem) },
+                  { sym: '\\beta_{0.75}', desc: 'Locked pitch', unit: `${propDisplay.beta75Deg.toFixed(1)}°` },
                   { sym: `${stallLabel}`, desc: 'Stall (EAS)', unit: unitLabel('airspeed', unitSystem) },
                 ];
                 modeLive = [
-                  { label: 'V_des', value: vDesDisp },
+                  { label: 'P_shaft', value: formatQuantity(output.p_shaft_w, 'power', unitSystem, 1) },
                   { label: 'P_avail', value: formatQuantity(output.p_avail_w, 'power', unitSystem, 1) },
+                  { label: 'k_η', value: kEta.toFixed(3) },
                   { label: 'RoC', value: formatQuantity(output.roc_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0) },
                   { label: `${stallLabel} (EAS/TAS)`, value: `${formatQuantity(vStallEas, 'airspeed', unitSystem, 1)} / ${formatQuantity(output.v_stall_ms, 'airspeed', unitSystem, 1)}` },
                 ];
@@ -491,9 +563,9 @@ export function PhysicsReferenceView() {
               return (
                 <EquationCard
                   index={8}
-                  title="Propulsion, Stall & Climb / Sink Rate"
+                  title="Propulsion, Stall, Pitch & Climb / Sink"
                   subtitle={subtitle}
-                  equations={[eq1, eq2]}
+                  equations={equations}
                   glossary={modeGlossary}
                   liveValues={modeLive}
                 />
@@ -531,6 +603,7 @@ export function PhysicsReferenceView() {
                 );
               }
               if (pMode === 'glider') {
+                const glideFromH_km = (flight.altitude_m * output.ld_ratio) / 1000.0;
                 return (
                   <EquationCard
                     index={9}
@@ -544,13 +617,13 @@ export function PhysicsReferenceView() {
                       { sym: 'L/D', desc: 'Instantaneous glide', unit: output.ld_ratio.toFixed(2) },
                       { sym: 'V_{\\text{sink}}', desc: 'Sink rate', unit: unitLabel('roc', unitSystem) },
                       { sym: 'h_{\\text{AGL}}', desc: 'Height above ground', unit: unitLabel('altitude', unitSystem) },
-                      { sym: 'R, E', desc: 'Powered cruise', unit: '— (Unpowered)' },
+                      { sym: 'R_{\\text{glide}}', desc: 'Still-air glide', unit: unitLabel('range', unitSystem) },
                     ]}
                     liveValues={[
                       { label: 'L/D', value: output.ld_ratio.toFixed(2) },
                       { label: 'Sink Rate', value: formatQuantity(output.sink_rate_ms, 'roc', unitSystem, unitSystem === 'si' ? 2 : 0) },
-                      { label: 'Cruise Range', value: '—' },
-                      { label: 'Endurance', value: '—' },
+                      { label: 'Glide (from h)', value: formatQuantity(glideFromH_km, 'range', unitSystem, 1) },
+                      { label: 'Powered Range', value: '—' },
                     ]}
                   />
                 );
@@ -561,7 +634,8 @@ export function PhysicsReferenceView() {
                   title="Breguet Propeller Range & Endurance"
                   subtitle="Strict-SI mass-based BSFC formulation accounting for reserve fuel mass"
                   equations={[
-                    String.raw`R\,[\text{km}] = \frac{\eta_p}{1000\,g_0\,\text{BSFC}}\left(\frac{C_L}{C_D}\right)\ln\!\left(\frac{m_{\text{tot}}}{m_{\text{final}}}\right), \quad m_{\text{final}} = m_{\text{tot}} - \max(0, m_{\text{fuel}} - m_{\text{res}})`,
+                    String.raw`R\,[\text{km}] = \frac{\eta_p}{1000\,g_0\,\text{BSFC}}\left(\frac{C_L}{C_D}\right)\ln\!\left(\frac{m_{\text{tot}}}{m_{\text{final}}}\right)`,
+                    String.raw`m_{\text{final}} = m_{\text{tot}} - \max(0, m_{\text{fuel}} - m_{\text{res}})`,
                     String.raw`E\,[\text{hr}] = \frac{\eta_p}{3600\,g_0\,\text{BSFC}}\left(\frac{C_L^{3/2}}{C_D}\right)\sqrt{2\rho S}\left(\frac{1}{\sqrt{m_{\text{final}}g_0}} - \frac{1}{\sqrt{m_{\text{tot}}g_0}}\right)`,
                   ]}
                   glossary={[
@@ -586,7 +660,8 @@ export function PhysicsReferenceView() {
               title="Takeoff & Landing Field Performance"
               subtitle={`Dry paved runway ground roll & ${formatQuantity(15.24, 'length', unitSystem, 1)} obstacle clearance (Raymer / Anderson)`}
               equations={[
-                String.raw`S_{G,\text{TO}} = \frac{W\,V_{\text{LOF}}^2}{2g_0\bigl[T - D - \mu_r(W - L)\bigr]_{0.7 V_{\text{LOF}}}}, \quad S_{\text{TO},50} = S_{G,\text{TO}} + S_{\text{rot}} + S_{\text{tr}} + \frac{h_{\text{obs}} - h_{\text{tr}}}{\tan\gamma_{1.2V_S}}`,
+                String.raw`S_{G,\text{TO}} = \frac{W\,V_{\text{LOF}}^2}{2g_0\bigl[T - D - \mu_r(W - L)\bigr]_{0.7 V_{\text{LOF}}}}`,
+                String.raw`S_{\text{TO},50} = S_{G,\text{TO}} + S_{\text{rot}} + S_{\text{tr}} + \frac{h_{\text{obs}} - h_{\text{tr}}}{\tan\gamma_{1.2V_S}}`,
                 String.raw`S_{\text{LDG},50} = \frac{h_{\text{obs}} - h_{\text{fl}}}{\tan 3^\circ} + S_{\text{fl}} + S_{\text{free}} + \frac{W\,V_{\text{TD}}^2}{2g_0\bigl[\mu_b(W - L) + D\bigr]_{0.7 V_{\text{TD}}}}`,
               ]}
               glossary={[
@@ -617,6 +692,88 @@ export function PhysicsReferenceView() {
                 {
                   label: `Ldg (${formatQuantity(15.24, 'length', unitSystem, 0)})`,
                   value: formatQuantity(output.landingDistance50ftM, 'length', unitSystem, 0),
+                },
+              ]}
+            />
+
+            {/* 11. Physical Clearance & Structural Guardrails (M3) */}
+            <EquationCard
+              index={11}
+              title="Physical Clearance & Structural Limits"
+              subtitle="FAR 23 prop clearance, 5° roll wingtip strike, takeoff tailstrike, and structural AR bounds"
+              equations={[
+                String.raw`h_{\text{prop}} = z_{\text{hub}} - R_{\text{prop}} - z_{\text{floor}} \ge 0.18\text{ m}, \quad h_{\text{tip},5^\circ} = (z_{\text{tip}} - z_{\text{floor}}) - \frac{b}{2}\sin 5^\circ \ge 0`,
+                String.raw`\theta_{\text{rot}} = \arctan\!\left(\frac{z_{\text{tail}} - z_{\text{floor}}}{x_{\text{tail}} - x_{\text{main}}}\right) \ge 9^\circ, \quad AR \le \begin{cases} 35 & \text{CFRP / Fiberglass} \\ 20 & \text{Aluminum / Wood} \end{cases}`,
+              ]}
+              glossary={[
+                { sym: 'h_{\\text{prop}}', desc: 'FAR 23 prop clr.', unit: `≥ ${formatQuantity(0.18, 'length', unitSystem, 2)}` },
+                { sym: 'h_{\\text{tip},5^\\circ}', desc: '5° bank tip clr.', unit: unitLabel('length', unitSystem) },
+                { sym: '\\theta_{\\text{rot}}', desc: 'Tailstrike angle', unit: '≥ 9.0°' },
+                { sym: 'AR_{\\max}', desc: 'Flutter/spar cap', unit: `${guardrailMetrics.arLimit.toFixed(0)}` },
+              ]}
+              liveValues={[
+                {
+                  label: 'Prop Clr',
+                  value:
+                    guardrailMetrics.propClearanceM !== null
+                      ? formatQuantity(guardrailMetrics.propClearanceM, 'length', unitSystem, 2)
+                      : '— (Glider)',
+                },
+                {
+                  label: 'Tip Clr (5°)',
+                  value: formatQuantity(guardrailMetrics.bank5TipClearanceM, 'length', unitSystem, 2),
+                },
+                {
+                  label: 'Tail Rot',
+                  value:
+                    guardrailMetrics.tailRotationAngleDeg !== null
+                      ? `${guardrailMetrics.tailRotationAngleDeg.toFixed(1)}°`
+                      : '— (Glider)',
+                },
+                {
+                  label: 'AR / Cap',
+                  value: `${output.wing.ar.toFixed(1)} / ${guardrailMetrics.arLimit.toFixed(0)}`,
+                },
+              ]}
+            />
+
+            {/* 12. Stability, Envelope & Flap Speed Guardrails (M3) */}
+            <EquationCard
+              index={12}
+              title="Yaw, Flap VFE & Envelope Guardrails"
+              subtitle="Vertical tail volume coefficient, flap overspeed limit, Mach cap, and wing fuel capacity"
+              equations={[
+                String.raw`V_v = \frac{S_v\,l_t}{S\,b} \ge V_{v,\min}, \quad V_{FE} = k_{\text{flap}}\,V_{S1,\text{SL}}, \quad k_{\text{flap}} = \begin{cases} 2.05 & \delta_f \le 15^\circ \\ 1.58 & \delta_f > 15^\circ \end{cases}`,
+                String.raw`\text{SM} \in [0\%,\,35\%], \quad M \le 0.50, \quad m_{\text{fuel},\max} = 0.32 \cdot 0.68\,(t/c)\,S\,\bar{c}\,\rho_{\text{avgas}}`,
+              ]}
+              glossary={[
+                { sym: 'V_{v,\\min}', desc: 'Min yaw volume', unit: `${guardrailMetrics.vvMin.toFixed(3)}` },
+                { sym: 'V_{FE}', desc: 'Flap limit (EAS)', unit: unitLabel('airspeed', unitSystem) },
+                { sym: '\\rho_{\\text{avgas}}', desc: '100LL fuel density', unit: unitSystem === 'si' ? '720 kg/m³' : '6.01 lb/gal' },
+                { sym: '\\text{SM}', desc: 'Stable band', unit: '0–35%' },
+              ]}
+              liveValues={[
+                {
+                  label: 'Vv / Min',
+                  value: `${guardrailMetrics.vv.toFixed(3)} / ${guardrailMetrics.vvMin.toFixed(3)}`,
+                },
+                {
+                  label: 'VFE (EAS)',
+                  value: formatQuantity(guardrailMetrics.vFeEasMs, 'airspeed', unitSystem, 1),
+                },
+                {
+                  label: 'Wing Fuel Cap',
+                  value:
+                    config.propulsionType === 'electric' || config.propulsionType === 'glider'
+                      ? '—'
+                      : formatQuantity(guardrailMetrics.maxWingFuelKg, 'mass', unitSystem, 0),
+                },
+                {
+                  label: 'Envelope',
+                  value:
+                    output.guardrails.length === 0
+                      ? 'NOMINAL'
+                      : `${output.guardrails.length} Alert${output.guardrails.length > 1 ? 's' : ''}`,
                 },
               ]}
             />

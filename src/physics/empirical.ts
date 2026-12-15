@@ -299,7 +299,7 @@ export function getAirframeVerticalOffsets(c: AircraftConfig): {
   return { zWingRoot, zHTail, cabinHeight };
 }
 
-interface PresetWeightAnchor {
+export interface PresetWeightAnchor {
   S0: number;
   AR0: number;
   tc0: number;
@@ -388,7 +388,7 @@ const PRESET_WEIGHT_ANCHORS: Record<PresetId, PresetWeightAnchor> = {
   },
 };
 
-interface PresetDragProfile {
+export interface PresetDragProfile {
   gearDragArea: number;
   strutDragArea: number;
   coolingDragArea: number;
@@ -421,6 +421,14 @@ const PRESET_DRAG_PROFILES: Record<PresetId, PresetDragProfile> = {
     laminarScale: 0.85,
   },
 };
+
+export function getPresetWeightAnchor(presetId: PresetId): PresetWeightAnchor {
+  return PRESET_WEIGHT_ANCHORS[presetId] ?? PRESET_WEIGHT_ANCHORS.c172s;
+}
+
+export function getPresetDragProfile(presetId: PresetId): PresetDragProfile {
+  return PRESET_DRAG_PROFILES[presetId] ?? PRESET_DRAG_PROFILES.c172s;
+}
 
 /**
  * Coupled structural weight snowball loop anchored to the active aircraft class baseline.

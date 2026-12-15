@@ -48,6 +48,172 @@ function getGroundPlaneZ(c: AircraftConfig): number {
   return -1.9;
 }
 
+export interface GuardrailMetrics {
+  staticTipClearanceM: number;
+  bank5TipClearanceM: number;
+  propClearanceM: number | null;
+  tailRotationAngleDeg: number | null;
+  arLimit: number;
+  vv: number;
+  vvMin: number;
+  easMs: number;
+  vFeEasMs: number;
+  maxWingFuelKg: number;
+}
+
+/**
+ * Compute all physical clearance, structural, and stability guardrail metrics in strict SI.
+ */
+export function computeGuardrailMetrics(
+  config: AircraftConfig,
+  wd: WingDerivedGeometry,
+  weights: WeightBreakdown,
+  aero: GuardrailAeroState,
+  flight: FlightState,
+): GuardrailMetrics {
+  const presetId: PresetId = config.presetId ?? 'c172s';
+  const { zWingRoot } = getAirframeVerticalOffsets(config);
+  const zFloor = getGroundPlaneZ(config);
+
+  const velisDroopZ =
+    presetId === 'velis_electro'
+      ? -Math.min(0.28, Math.max(0.18, wd.c_t * 0.4))
+      : 0.0;
+  const zWingTip = zWingRoot + wd.z_tip + velisDroopZ;
+  const staticTipClearanceM = zWingTip - zFloor;
+  const bank5Drop = 0.5 * config.span_m * Math.sin(5.0 * DEG_TO_RAD);
+  const bank5TipClearanceM = staticTipClearanceM - bank5Drop;
+
+  let propClearanceM: number | null = null;
+  if (config.propulsionType !== 'glider') {
+    const propHubZ =
+      presetId === 'velis_electro'
+        ? -0.52
+        : presetId === 'ask21'
+          ? -0.71
+          : -0.6;
+    const baseRadius =
+      presetId === 'sr22'
+        ? 0.94
+        : presetId === 'velis_electro'
+          ? 0.69
+          : presetId === 'ask21'
+            ? 0.78
+            : 0.88;
+    const basePower =
+      presetId === 'sr22'
+        ? 231167.0
+        : presetId === 'velis_electro'
+          ? 57600.0
+          : 134226.0;
+    const propRadius =
+      baseRadius * Math.pow(Math.max(0.2, config.max_power_sl_w / basePower), 0.2);
+    propClearanceM = propHubZ - propRadius - zFloor;
+  }
+
+  const cH = config.h_area_m2 / Math.max(0.1, config.h_span_m);
+  const xLeHConv = wd.x_ac_w + config.h_arm_m - 0.25 * cH;
+  const cVMean = config.v_area_m2 / Math.max(0.1, config.v_span_m);
+  const cVRoot = (2.0 * cVMean) / 1.55;
+  const xLeVRoot = xLeHConv - 0.25 * cVRoot;
+  const xTeVRoot = xLeVRoot + cVRoot;
+
+  let tailRotationAngleDeg: number | null = null;
+  if (config.propulsionType !== 'glider') {
+    const bodyLen = Math.max(2.0, config.fuselage_length_m - 0.34);
+    let xMainWheel = 0.34 + 0.338 * bodyLen + 0.16;
+    if (presetId === 'sr22') {
+      xMainWheel = 0.34 + 0.365 * bodyLen + 0.16;
+    } else if (presetId === 'velis_electro') {
+      const xWindshieldBase = 0.34 + 0.105 * bodyLen;
+      const xCabinFront = Math.max(
+        xWindshieldBase + 0.28,
+        Math.min(0.34 + 0.34 * bodyLen, config.x_le_root_m),
+      );
+      const xCabinMid = Math.min(
+        xCabinFront + Math.max(0.28, 0.34 * wd.c_r),
+        0.34 + 0.4 * bodyLen,
+      );
+      const xDoorEnd = Math.max(
+        xCabinMid + 0.22,
+        Math.min(
+          0.34 + 0.44 * bodyLen,
+          xCabinFront + Math.max(0.55, 0.72 * wd.c_r),
+        ),
+      );
+      xMainWheel = xDoorEnd + 0.04;
+    }
+
+    const effEnd = Math.max(config.fuselage_length_m, xTeVRoot + 0.14);
+    const xTailLow = Math.max(xMainWheel + 0.5, effEnd - 0.22);
+    const zTailConeBot =
+      -0.6 -
+      (presetId === 'velis_electro'
+        ? Math.max(0.075, config.fuselage_diameter_m * 0.5 * 0.22) * 0.86
+        : 0.14);
+    let rotAngleDeg =
+      Math.atan2(Math.max(0.0, zTailConeBot - zFloor), xTailLow - xMainWheel) *
+      RAD_TO_DEG;
+
+    if (presetId === 'velis_electro') {
+      const ventDepth = Math.min(0.14, config.v_span_m * 0.11);
+      const xVentLow = Math.max(
+        xMainWheel + 0.5,
+        xLeVRoot + 0.3 * cVRoot + 0.38 * cVRoot,
+      );
+      const zVentBot = -0.62 - ventDepth;
+      const ventAngleDeg =
+        Math.atan2(Math.max(0.0, zVentBot - zFloor), xVentLow - xMainWheel) *
+        RAD_TO_DEG;
+      rotAngleDeg = Math.min(rotAngleDeg, ventAngleDeg);
+    }
+    tailRotationAngleDeg = rotAngleDeg;
+  }
+
+  const arLimit =
+    config.material === 'cfrp' || config.material === 'fiberglass' ? 35.0 : 20.0;
+  const vTailArm = Math.max(0.1, config.h_arm_m);
+  const vv =
+    (config.v_area_m2 * vTailArm) /
+    Math.max(0.1, config.area_m2 * config.span_m);
+  const vvMin = config.propulsionType === 'glider' ? 0.015 : 0.025;
+
+  const flapDefDeg = config.flapDeflectionDeg ?? 0.0;
+  const easMs =
+    flight.airspeed_ms * Math.sqrt(Math.max(0.01, aero.atmosphere.rho) / RHO0);
+  const vStallCleanSl = stallSpeed(
+    weights.weight_n,
+    RHO0,
+    config.area_m2,
+    config.cl_max_section,
+    wd.sweep_rad,
+    0.0,
+  );
+  const vFeFactor = flapDefDeg > 15.0 ? 1.58 : 2.05;
+  const vFeEasMs = vFeFactor * vStallCleanSl;
+
+  const maxWingFuelKg =
+    0.32 *
+    0.68 *
+    config.thickness_ratio *
+    config.area_m2 *
+    wd.mac *
+    AVGAS_DENSITY_KG_M3;
+
+  return {
+    staticTipClearanceM,
+    bank5TipClearanceM,
+    propClearanceM,
+    tailRotationAngleDeg,
+    arLimit,
+    vv,
+    vvMin,
+    easMs,
+    vFeEasMs,
+    maxWingFuelKg,
+  };
+}
+
 /**
  * Evaluate real-world physical, geometric, structural, and stability guardrails in strict SI.
  */
@@ -60,28 +226,22 @@ export function evaluateDesignGuardrails(
   perf: PerformanceMetrics,
 ): DesignGuardrail[] {
   const guardrails: DesignGuardrail[] = [];
-  const presetId: PresetId = config.presetId ?? 'c172s';
   const { zWingRoot } = getAirframeVerticalOffsets(config);
   const zFloor = getGroundPlaneZ(config);
+  const metrics = computeGuardrailMetrics(config, wd, weights, aero, flight);
 
   // 1. Wingtip ground strike (static < 0.10 m or strikes under 5 deg landing roll bank)
-  const velisDroopZ =
-    presetId === 'velis_electro'
-      ? -Math.min(0.28, Math.max(0.18, wd.c_t * 0.4))
-      : 0.0;
-  const zWingTip = zWingRoot + wd.z_tip + velisDroopZ;
-  const staticTipClearance = zWingTip - zFloor;
-  const bank5Drop = 0.5 * config.span_m * Math.sin(5.0 * DEG_TO_RAD);
-  const bank5TipClearance = staticTipClearance - bank5Drop;
-  if (staticTipClearance < 0.1 || bank5TipClearance < 0.0) {
+  if (metrics.staticTipClearanceM < 0.1 || metrics.bank5TipClearanceM < 0.0) {
     const criticalClearance =
-      staticTipClearance < 0.1 ? staticTipClearance : bank5TipClearance;
+      metrics.staticTipClearanceM < 0.1
+        ? metrics.staticTipClearanceM
+        : metrics.bank5TipClearanceM;
     guardrails.push({
       id: 'WINGTIP_GROUND_STRIKE',
       severity: 'critical',
       title: 'Wingtip Ground Strike',
       detail:
-        staticTipClearance < 0.1
+        metrics.staticTipClearanceM < 0.1
           ? 'Static wingtip clearance is below 0.10 m above the runway.'
           : 'Wingtip strikes the runway under a 5 deg landing roll bank.',
       metricSi: criticalClearance,
@@ -136,41 +296,16 @@ export function evaluateDesignGuardrails(
   }
 
   // 3. Powered propeller ground clearance (< 0.18 m / FAR 23 7 in minimum)
-  if (config.propulsionType !== 'glider') {
-    const propHubZ =
-      presetId === 'velis_electro'
-        ? -0.52
-        : presetId === 'ask21'
-          ? -0.71
-          : -0.6;
-    const baseRadius =
-      presetId === 'sr22'
-        ? 0.94
-        : presetId === 'velis_electro'
-          ? 0.69
-          : presetId === 'ask21'
-            ? 0.78
-            : 0.88;
-    const basePower =
-      presetId === 'sr22'
-        ? 231167.0
-        : presetId === 'velis_electro'
-          ? 57600.0
-          : 134226.0;
-    const propRadius =
-      baseRadius * Math.pow(Math.max(0.2, config.max_power_sl_w / basePower), 0.2);
-    const propClearance = propHubZ - propRadius - zFloor;
-    if (propClearance < 0.18) {
-      guardrails.push({
-        id: 'PROP_GROUND_STRIKE',
-        severity: 'critical',
-        title: 'Prop Ground Clearance',
-        detail:
-          'Propeller tip ground clearance is below the FAR 23 0.18 m (7 in) minimum.',
-        metricSi: propClearance,
-        metricKind: 'length',
-      });
-    }
+  if (metrics.propClearanceM !== null && metrics.propClearanceM < 0.18) {
+    guardrails.push({
+      id: 'PROP_GROUND_STRIKE',
+      severity: 'critical',
+      title: 'Prop Ground Clearance',
+      detail:
+        'Propeller tip ground clearance is below the FAR 23 0.18 m (7 in) minimum.',
+      metricSi: metrics.propClearanceM,
+      metricKind: 'length',
+    });
   }
 
   // 4. Detached geometry (wing/tail past fuselage length or H-tail colliding with wing TE)
@@ -210,107 +345,48 @@ export function evaluateDesignGuardrails(
   }
 
   // 5. Flap structural overspeed (V_FE exceeded when flaps deployed)
-  if (flapDefDeg > 0.0 && Number.isFinite(perf.v_stall_ms)) {
-    const easMs =
-      flight.airspeed_ms * Math.sqrt(Math.max(0.01, aero.atmosphere.rho) / RHO0);
-    const vStallCleanSl = stallSpeed(
-      weights.weight_n,
-      RHO0,
-      config.area_m2,
-      config.cl_max_section,
-      wd.sweep_rad,
-      0.0,
-    );
-    const vFeFactor = flapDefDeg > 15.0 ? 1.58 : 2.05;
-    const vFeEas = vFeFactor * vStallCleanSl;
-    if (easMs > vFeEas) {
-      guardrails.push({
-        id: 'FLAP_OVERSPEED',
-        severity: 'critical',
-        title: 'Flap Overspeed (VFE)',
-        detail:
-          'Equivalent airspeed exceeds structural flap-extended speed limit VFE.',
-        metricSi: vFeEas,
-        metricKind: 'airspeed',
-      });
-    }
+  if (
+    flapDefDeg > 0.0 &&
+    Number.isFinite(perf.v_stall_ms) &&
+    metrics.easMs > metrics.vFeEasMs
+  ) {
+    guardrails.push({
+      id: 'FLAP_OVERSPEED',
+      severity: 'critical',
+      title: 'Flap Overspeed (VFE)',
+      detail:
+        'Equivalent airspeed exceeds structural flap-extended speed limit VFE.',
+      metricSi: metrics.vFeEasMs,
+      metricKind: 'airspeed',
+    });
   }
 
   // 6. Structural aspect ratio limit (flutter / spar bending feasibility)
-  const arLimit =
-    config.material === 'cfrp' || config.material === 'fiberglass' ? 35.0 : 20.0;
-  if (wd.ar > arLimit) {
+  if (wd.ar > metrics.arLimit) {
     guardrails.push({
       id: 'STRUCTURAL_AR_LIMIT',
       severity: 'critical',
       title: 'Structural AR Limit',
-      detail: `Aspect ratio exceeds structural/flutter limit (${arLimit.toFixed(0)}) for ${config.material}.`,
+      detail: `Aspect ratio exceeds structural/flutter limit (${metrics.arLimit.toFixed(0)}) for ${config.material}.`,
       metricSi: wd.ar,
       metricKind: 'ratio',
     });
   }
 
   // 7. Tailstrike risk on takeoff rotation (< 9 deg static clearance angle for tricycle airplanes)
-  if (config.propulsionType !== 'glider') {
-    const bodyLen = Math.max(2.0, config.fuselage_length_m - 0.34);
-    let xMainWheel = 0.34 + 0.338 * bodyLen + 0.16;
-    if (presetId === 'sr22') {
-      xMainWheel = 0.34 + 0.365 * bodyLen + 0.16;
-    } else if (presetId === 'velis_electro') {
-      const xWindshieldBase = 0.34 + 0.105 * bodyLen;
-      const xCabinFront = Math.max(
-        xWindshieldBase + 0.28,
-        Math.min(0.34 + 0.34 * bodyLen, config.x_le_root_m),
-      );
-      const xCabinMid = Math.min(
-        xCabinFront + Math.max(0.28, 0.34 * wd.c_r),
-        0.34 + 0.4 * bodyLen,
-      );
-      const xDoorEnd = Math.max(
-        xCabinMid + 0.22,
-        Math.min(
-          0.34 + 0.44 * bodyLen,
-          xCabinFront + Math.max(0.55, 0.72 * wd.c_r),
-        ),
-      );
-      xMainWheel = xDoorEnd + 0.04;
-    }
-
-    const effEnd = Math.max(config.fuselage_length_m, xTeVRoot + 0.14);
-    const xTailLow = Math.max(xMainWheel + 0.5, effEnd - 0.22);
-    const zTailConeBot =
-      -0.6 -
-      (presetId === 'velis_electro'
-        ? Math.max(0.075, config.fuselage_diameter_m * 0.5 * 0.22) * 0.86
-        : 0.14);
-    let rotAngleDeg =
-      Math.atan2(Math.max(0.0, zTailConeBot - zFloor), xTailLow - xMainWheel) *
-      RAD_TO_DEG;
-
-    if (presetId === 'velis_electro') {
-      const ventDepth = Math.min(0.14, config.v_span_m * 0.11);
-      const xVentLow = Math.max(
-        xMainWheel + 0.5,
-        xLeVRoot + 0.3 * cVRoot + 0.38 * cVRoot,
-      );
-      const zVentBot = -0.62 - ventDepth;
-      const ventAngleDeg =
-        Math.atan2(Math.max(0.0, zVentBot - zFloor), xVentLow - xMainWheel) *
-        RAD_TO_DEG;
-      rotAngleDeg = Math.min(rotAngleDeg, ventAngleDeg);
-    }
-
-    if (rotAngleDeg < 9.0) {
-      guardrails.push({
-        id: 'TAILSTRIKE_RISK',
-        severity: 'warning',
-        title: 'Tailstrike Risk',
-        detail:
-          'Static takeoff rotation clearance angle is below 9 deg at aft fuselage/skid.',
-        metricSi: rotAngleDeg,
-        metricKind: 'angle',
-      });
-    }
+  if (
+    metrics.tailRotationAngleDeg !== null &&
+    metrics.tailRotationAngleDeg < 9.0
+  ) {
+    guardrails.push({
+      id: 'TAILSTRIKE_RISK',
+      severity: 'warning',
+      title: 'Tailstrike Risk',
+      detail:
+        'Static takeoff rotation clearance angle is below 9 deg at aft fuselage/skid.',
+      metricSi: metrics.tailRotationAngleDeg,
+      metricKind: 'angle',
+    });
   }
 
   // 8. Over-stable pitch trim / flare authority (Static Margin > 35%)
@@ -327,18 +403,13 @@ export function evaluateDesignGuardrails(
   }
 
   // 9. Low yaw stability (Vertical tail volume coefficient V_v < 0.025 powered / 0.015 glider)
-  const vTailArm = Math.max(0.1, config.h_arm_m);
-  const vv =
-    (config.v_area_m2 * vTailArm) /
-    Math.max(0.1, config.area_m2 * config.span_m);
-  const vvMin = config.propulsionType === 'glider' ? 0.015 : 0.025;
-  if (vv < vvMin) {
+  if (metrics.vv < metrics.vvMin) {
     guardrails.push({
       id: 'LOW_YAW_STABILITY',
       severity: 'warning',
       title: 'Low Yaw Stability',
-      detail: `Vertical tail volume coefficient Vv is below ${vvMin.toFixed(3)}.`,
-      metricSi: vv,
+      detail: `Vertical tail volume coefficient Vv is below ${metrics.vvMin.toFixed(3)}.`,
+      metricSi: metrics.vv,
       metricKind: 'ratio',
     });
   }
@@ -376,26 +447,18 @@ export function evaluateDesignGuardrails(
   if (
     config.propulsionType !== 'glider' &&
     config.propulsionType !== 'electric' &&
-    config.fuel_mass_kg > 0.0
+    config.fuel_mass_kg > 0.0 &&
+    config.fuel_mass_kg > metrics.maxWingFuelKg
   ) {
-    const maxWingFuelKg =
-      0.32 *
-      0.68 *
-      config.thickness_ratio *
-      config.area_m2 *
-      wd.mac *
-      AVGAS_DENSITY_KG_M3;
-    if (config.fuel_mass_kg > maxWingFuelKg) {
-      guardrails.push({
-        id: 'FUEL_VOLUME_EXCEEDED',
-        severity: 'warning',
-        title: 'Fuel > Wing Capacity',
-        detail:
-          'Fuel mass exceeds plausible internal wing tank volume at 720 kg/m3.',
-        metricSi: maxWingFuelKg,
-        metricKind: 'mass',
-      });
-    }
+    guardrails.push({
+      id: 'FUEL_VOLUME_EXCEEDED',
+      severity: 'warning',
+      title: 'Fuel > Wing Capacity',
+      detail:
+        'Fuel mass exceeds plausible internal wing tank volume at 720 kg/m3.',
+      metricSi: metrics.maxWingFuelKg,
+      metricKind: 'mass',
+    });
   }
 
   return guardrails;

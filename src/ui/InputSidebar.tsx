@@ -64,6 +64,7 @@ interface UnitSliderProps {
   valueSI: number;
   kind: QuantityKind;
   decimals?: number;
+  valueTag?: string;
   onChangeSI: (valSI: number) => void;
 }
 
@@ -74,6 +75,7 @@ function UnitSlider({
   valueSI,
   kind,
   decimals = 2,
+  valueTag,
   onChangeSI,
 }: UnitSliderProps) {
   const unitSystem = useAircraftStore((s) => s.unitSystem);
@@ -90,9 +92,16 @@ function UnitSlider({
         <label htmlFor={id} className="font-medium text-slate-300">
           {label}
         </label>
-        <span className="font-mono text-sky-300">
-          {valDisp.toFixed(decimals)}
-          {unit ? ` ${unit}` : ''}
+        <span className="flex items-center gap-1.5 font-mono text-sky-300">
+          <span>
+            {valDisp.toFixed(decimals)}
+            {unit ? ` ${unit}` : ''}
+          </span>
+          {valueTag && (
+            <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[9px] font-semibold tracking-wider text-sky-300 ring-1 ring-sky-500/35">
+              {valueTag}
+            </span>
+          )}
         </span>
       </div>
       <input
@@ -632,11 +641,12 @@ export function InputSidebar({
           <>
             <UnitSlider
               id="altitude"
-              label="Altitude"
+              label="Altitude (ISA MSL)"
               boundKey="altitude_m"
               valueSI={flight.altitude_m}
               kind="altitude"
               decimals={0}
+              valueTag={flight.altitude_m < 0.15 ? 'SL' : undefined}
               onChangeSI={(v) => setFlightField('altitude_m', v)}
             />
             <UnitSlider

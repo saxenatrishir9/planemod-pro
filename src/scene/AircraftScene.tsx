@@ -8,8 +8,11 @@ import {
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import type { PresetId } from '../physics/types.ts';
-import { useAircraftStore } from '../store/useAircraftStore.ts';
+import type { AircraftConfig, FlightState, PresetId } from '../physics/types.ts';
+import {
+  useAircraftStore,
+  type ViewMode,
+} from '../store/useAircraftStore.ts';
 import { useIsTouchDevice } from '../ui/useDeviceFlags.ts';
 import { FlightEnvironment } from './FlightEnvironment.tsx';
 import {
@@ -40,8 +43,156 @@ import {
   getWingTipNavLightPos,
 } from './wingGeometry.ts';
 
+const PROP_DISC_DIAMETER_M: Partial<Record<PresetId, number>> = {
+  c172s: 1.9,
+  sr22: 1.98,
+  velis_electro: 1.64,
+};
+
+function getPropDiscRadius(presetId: PresetId, fallbackTipRadius: number): number {
+  const diameter = PROP_DISC_DIAMETER_M[presetId];
+  return diameter !== undefined ? diameter * 0.5 : fallbackTipRadius;
+}
+
+/**
+ * Compute alias-safe visual shaft angular velocity [rad/s] for the animated 3D propeller.
+ * - Hangar: brisk idle spin (~8-12 rad/s) so blade pitch twist remains legible.
+ * - Flight: ~30-42 rad/s (2-blade) and ~22-32 rad/s (3-blade) below 60 Hz Nyquist aliasing.
+ */
+function computeAnimatedPropOmega(
+  config: AircraftConfig,
+  flight: FlightState,
+  viewMode: ViewMode,
+  propBlades: number,
+): number {
+  if (config.propulsionType === 'glider' || propBlades <= 0) {
+    return 0;
+  }
+
+  const isThreeBlade = propBlades >= 3;
+  if (config.propulsionType === 'constant_speed') {
+    if (viewMode === 'hangar') {
+      return 10.0;
+    }
+    return isThreeBlade ? 27.5 : 36.5;
+  }
+
+  const presetId: PresetId = config.presetId ?? 'c172s';
+  const vNorm = Math.min(1.0, Math.max(0.0, (flight.airspeed_ms - 15.0) / 85.0));
+  const pRef = presetId === 'velis_electro' ? 57600.0 : 134226.0;
+  const pRatio = Math.max(0.1, config.max_power_sl_w / pRef);
+  const pNorm = Math.min(1.0, Math.max(0.0, (Math.pow(pRatio, 0.25) - 0.55) / 0.85));
+  const loadFactor = 0.72 * vNorm + 0.28 * pNorm;
+
+  if (viewMode === 'hangar') {
+    return 8.0 + loadFactor * 4.0;
+  }
+  return isThreeBlade ? 22.0 + loadFactor * 10.0 : 30.0 + loadFactor * 12.0;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1.0, Math.max(0.0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3.0 - 2.0 * t);
+}
+
+/**
+ * Procedural radial prop-blur CanvasTexture with feathered dark swept-blade streaks
+ * and a faint high-contrast tip ring matching the aircraft's blade & tip palette.
+ */
+function buildPropBlurTexture(
+  propBlades: number,
+  bladeColor: string,
+  tipColor: string,
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const half = size * 0.5;
+    const rMax = half - 2;
+    const blades = Math.max(1, propBlades);
+
+    const bladeRgb = new THREE.Color(bladeColor);
+    const tipRgb = new THREE.Color(tipColor);
+    const srgbBlade = new THREE.Color();
+    const srgbTip = new THREE.Color();
+    bladeRgb.getRGB(srgbBlade, THREE.SRGBColorSpace);
+    tipRgb.getRGB(srgbTip, THREE.SRGBColorSpace);
+
+    const twoPi = Math.PI * 2.0;
+
+    for (let y = 0; y < size; y++) {
+      const dy = (y + 0.5 - half) / rMax;
+      for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - half) / rMax;
+        const r = Math.hypot(dx, dy);
+        const idx = (y * size + x) * 4;
+
+        if (r >= 1.0 || r <= 0.12) {
+          data[idx + 3] = 0;
+          continue;
+        }
+
+        const theta = Math.atan2(dy, dx);
+        const thetaSwept = theta - 0.22 * r * r;
+        const phase =
+          (((thetaSwept * blades) % twoPi) + twoPi) % twoPi;
+        const signedDelta = phase <= Math.PI ? phase : phase - twoPi;
+        const featherWidth = signedDelta >= 0 ? 0.92 : 0.62;
+        const streak = Math.exp(
+          -Math.pow(signedDelta / featherWidth, 2.0),
+        );
+
+        const innerFade = smoothstep(0.14, 0.28, r);
+        const outerFade = 1.0 - smoothstep(0.92, 1.0, r);
+        const radialEnv = innerFade * outerFade;
+        const radialRipple = 0.9 + 0.1 * Math.sin(r * 38.0);
+
+        const darkAlpha = radialEnv * (0.045 + 0.25 * streak) * radialRipple;
+
+        const tipBand = Math.exp(-Math.pow((r - 0.91) / 0.026, 2.0));
+        const tipAlpha = tipBand * outerFade * (0.2 + 0.14 * streak);
+
+        const totalAlpha = Math.min(
+          0.95,
+          darkAlpha + tipAlpha * (1.0 - darkAlpha),
+        );
+
+        if (totalAlpha <= 0.002) {
+          data[idx + 3] = 0;
+          continue;
+        }
+
+        const tipWeight = tipAlpha / totalAlpha;
+        const outR = srgbBlade.r * (1.0 - tipWeight) + srgbTip.r * tipWeight;
+        const outG = srgbBlade.g * (1.0 - tipWeight) + srgbTip.g * tipWeight;
+        const outB = srgbBlade.b * (1.0 - tipWeight) + srgbTip.b * tipWeight;
+
+        data[idx] = Math.round(outR * 255);
+        data[idx + 1] = Math.round(outG * 255);
+        data[idx + 2] = Math.round(outB * 255);
+        data[idx + 3] = Math.round(totalAlpha * 255);
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function PropellerAssembly({
   anchors,
+  presetId,
+  viewMode,
   spinEnabled,
   omegaRadPerSec,
   twistOffsetRad,
@@ -54,6 +205,8 @@ function PropellerAssembly({
   tipColor,
 }: {
   anchors: FuselageAnchors;
+  presetId: PresetId;
+  viewMode: ViewMode;
   spinEnabled: boolean;
   omegaRadPerSec: number;
   twistOffsetRad: number;
@@ -66,8 +219,14 @@ function PropellerAssembly({
   tipColor: string;
 }) {
   const rotorRef = useRef<THREE.Group>(null);
+  const blurDiscRef = useRef<THREE.Group>(null);
+  const blurDiscMeshRef = useRef<THREE.Mesh>(null);
+  const blurFadeRef = useRef(0);
+  const isFlightMode = viewMode === 'flight';
+
   const { spinnerPos, spinnerRadius, spinnerLength, spinnerExponent, propHubX } =
     anchors;
+  const discRadius = getPropDiscRadius(presetId, tipRadius);
 
   const spinnerGeo = useMemo(
     () => buildSpinnerGeometry(spinnerRadius, spinnerLength, spinnerExponent),
@@ -78,18 +237,45 @@ function PropellerAssembly({
     [tipRadius, scimitar],
   );
   const bladeMaterials = useMemo(() => {
+    const bladeOpacity = isFlightMode ? 0.4 : 1.0;
     const black = new THREE.MeshStandardMaterial({
       color: bladeColor,
       metalness: 0.35,
       roughness: 0.38,
+      transparent: isFlightMode,
+      opacity: bladeOpacity,
+      depthWrite: !isFlightMode,
     });
     const whiteTip = new THREE.MeshStandardMaterial({
       color: tipColor,
       metalness: 0.15,
       roughness: 0.25,
+      transparent: isFlightMode,
+      opacity: bladeOpacity,
+      depthWrite: !isFlightMode,
     });
     return [black, whiteTip];
-  }, [bladeColor, tipColor]);
+  }, [bladeColor, tipColor, isFlightMode]);
+
+  const blurDiscGeo = useMemo(
+    () => new THREE.CircleGeometry(discRadius, 64),
+    [discRadius],
+  );
+  const blurDiscTex = useMemo(
+    () => buildPropBlurTexture(propBlades, bladeColor, tipColor),
+    [propBlades, bladeColor, tipColor],
+  );
+  const blurDiscMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: blurDiscTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    [blurDiscTex],
+  );
 
   useEffect(() => () => spinnerGeo.dispose(), [spinnerGeo]);
   useEffect(() => () => bladeGeo.dispose(), [bladeGeo]);
@@ -100,10 +286,30 @@ function PropellerAssembly({
     },
     [bladeMaterials],
   );
+  useEffect(() => () => blurDiscGeo.dispose(), [blurDiscGeo]);
+  useEffect(() => () => blurDiscTex.dispose(), [blurDiscTex]);
+  useEffect(() => () => blurDiscMat.dispose(), [blurDiscMat]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
     if (spinEnabled && rotorRef.current) {
-      rotorRef.current.rotation.x += Math.min(delta, 0.05) * omegaRadPerSec;
+      rotorRef.current.rotation.x += dt * omegaRadPerSec;
+    }
+    const mat = blurDiscMeshRef.current?.material;
+    if (isFlightMode) {
+      blurFadeRef.current = Math.min(1.0, blurFadeRef.current + dt * 5.0);
+      if (spinEnabled && blurDiscRef.current) {
+        blurDiscRef.current.rotation.x += dt * 4.2;
+      }
+      if (mat instanceof THREE.MeshBasicMaterial) {
+        const shimmer = 0.92 + 0.08 * Math.sin(state.clock.elapsedTime * 21.0);
+        mat.opacity = blurFadeRef.current * 0.95 * shimmer;
+      }
+    } else if (blurFadeRef.current !== 0) {
+      blurFadeRef.current = 0;
+      if (mat instanceof THREE.MeshBasicMaterial) {
+        mat.opacity = 0;
+      }
     }
   });
 
@@ -125,16 +331,20 @@ function PropellerAssembly({
         />
       </mesh>
 
-      <mesh position={[relHubX, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[tipRadius + 0.01, tipRadius + 0.01, 0.012, 36]} />
-        <meshStandardMaterial
-          color="#cbd5e1"
-          transparent
-          opacity={0.1}
-          roughness={0.3}
-          depthWrite={false}
+      {/* Procedural motion-blur prop disc (visible in In-Flight mode only) */}
+      <group
+        ref={blurDiscRef}
+        position={[relHubX, 0, 0]}
+        visible={isFlightMode}
+      >
+        <mesh
+          ref={blurDiscMeshRef}
+          geometry={blurDiscGeo}
+          material={blurDiscMat}
+          rotation={[0, Math.PI / 2, 0]}
+          renderOrder={1}
         />
-      </mesh>
+      </group>
 
       <group ref={rotorRef} position={[relHubX, 0, 0]}>
         {bladeAngles.map((ang) => (
@@ -144,7 +354,7 @@ function PropellerAssembly({
               geometry={bladeGeo}
               material={bladeMaterials}
               rotation={[0, 0, twistOffsetRad]}
-              castShadow
+              castShadow={!isFlightMode}
             />
           </group>
         ))}
@@ -1367,6 +1577,12 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
 
   const propSpec = getPropVisualSpec(presetId, config.propulsionType);
   const propDisplay = computePropellerDisplayState(config, flight, viewMode);
+  const animatedPropOmega = computeAnimatedPropOmega(
+    config,
+    flight,
+    viewMode,
+    propSpec.propBlades,
+  );
 
   const accentHex =
     presetId === 'ask21'
@@ -1555,8 +1771,10 @@ function ProceduralCessnaMesh({ spinProp }: { spinProp: boolean }) {
       {propDisplay.visible && propSpec.propBlades > 0 && (
         <PropellerAssembly
           anchors={anchors}
+          presetId={presetId}
+          viewMode={viewMode}
           spinEnabled={spinProp}
-          omegaRadPerSec={propDisplay.omegaRadPerSec}
+          omegaRadPerSec={animatedPropOmega}
           twistOffsetRad={propDisplay.twistOffsetRad}
           {...propSpec}
         />

@@ -64,27 +64,11 @@ export function FlightEnvironment({
 
   useEffect(() => () => skyGeo.dispose(), [skyGeo]);
 
-  // 2. Distant low-poly cloud deck (1 InstancedMesh draw call)
+  // 2. Distant low-poly cloud deck (1 InstancedMesh draw call; fades out below 300 m MSL)
   const cloudMeshRef = useRef<THREE.InstancedMesh>(null);
   const cloudGeo = useMemo(() => new THREE.SphereGeometry(1, 10, 8), []);
-  const cloudMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: '#f8fafc',
-        transparent: true,
-        opacity: 0.36,
-        depthWrite: false,
-      }),
-    [],
-  );
 
-  useEffect(
-    () => () => {
-      cloudGeo.dispose();
-      cloudMat.dispose();
-    },
-    [cloudGeo, cloudMat],
-  );
+  useEffect(() => () => cloudGeo.dispose(), [cloudGeo]);
 
   const cloudXRef = useRef<Float32Array | null>(null);
   const cloudMeta = useMemo(() => {
@@ -199,6 +183,8 @@ export function FlightEnvironment({
   });
 
   const deckColor = altFrac > 0.55 ? '#64748b' : '#bae6fd';
+  const lowAltT = Math.min(1.0, Math.max(0.0, altitudeM / 300.0));
+  const lowAltFade = lowAltT * lowAltT * (3.0 - 2.0 * lowAltT);
 
   return (
     <group>
@@ -206,21 +192,33 @@ export function FlightEnvironment({
         <meshBasicMaterial vertexColors side={THREE.BackSide} fog={false} />
       </mesh>
 
-      {/* Distant horizon haze deck far below flight path */}
-      <mesh position={[0, -21, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Distant horizon haze deck far below flight path (fades cleanly out near Sea Level) */}
+      <mesh
+        position={[0, -21, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        visible={lowAltFade > 0.01}
+      >
         <circleGeometry args={[112, 48]} />
         <meshBasicMaterial
           color={deckColor}
           transparent
-          opacity={0.42}
+          opacity={0.42 * lowAltFade}
           depthWrite={false}
         />
       </mesh>
 
       <instancedMesh
         ref={cloudMeshRef}
-        args={[cloudGeo, cloudMat, CLOUD_COUNT]}
-      />
+        args={[cloudGeo, undefined, CLOUD_COUNT]}
+        visible={lowAltFade > 0.01}
+      >
+        <meshBasicMaterial
+          color="#f8fafc"
+          transparent
+          opacity={0.36 * lowAltFade}
+          depthWrite={false}
+        />
+      </instancedMesh>
 
       <lineSegments geometry={streakGeo}>
         <lineBasicMaterial
