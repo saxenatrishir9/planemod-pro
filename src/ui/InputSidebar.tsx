@@ -267,6 +267,9 @@ export function InputSidebar({
                   </option>
                 ))}
               </select>
+              <p className="text-[10px] leading-snug text-slate-400">
+                {getAircraftPreset(config.presetId).airfoilProxyNote}
+              </p>
             </div>
             <UnitSlider
               id="x-le-root"

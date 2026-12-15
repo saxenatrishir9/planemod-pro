@@ -187,8 +187,7 @@ export function App() {
       {view === 'cockpit' ? (
         <div className="flex flex-col lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_1fr] lg:grid-rows-[1fr_auto] lg:overflow-hidden">
           <main className="relative h-[44vh] min-h-[280px] w-full shrink-0 lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0">
-            <AlertBadges />
-            <AircraftScene />
+            <AircraftScene topLeftHud={<AlertBadges />} />
           </main>
           <div className="lg:col-start-2 lg:row-start-2 lg:min-w-0">
             <AnalyticsDeck

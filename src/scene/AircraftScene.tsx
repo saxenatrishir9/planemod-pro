@@ -6,7 +6,7 @@ import {
   OrbitControls,
 } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import * as THREE from 'three';
 import type { AircraftConfig, FlightState, PresetId } from '../physics/types.ts';
 import {
@@ -2224,7 +2224,7 @@ function SceneControls() {
   );
 }
 
-export function AircraftScene() {
+export function AircraftScene({ topLeftHud }: { topLeftHud?: ReactNode }) {
   const showCgNp = useAircraftStore((s) => s.showCgNp);
   const setShowCgNp = useAircraftStore((s) => s.setShowCgNp);
   const showLiftRibbon = useAircraftStore((s) => s.showLiftRibbon);
@@ -2318,65 +2318,68 @@ export function AircraftScene() {
         <SceneControls />
       </Canvas>
 
-      <div className="pointer-events-auto absolute top-2 right-2 flex flex-wrap items-center justify-end gap-1 rounded-lg border border-slate-700/80 bg-slate-900/85 px-1.5 py-1 text-[11px] text-slate-200 backdrop-blur-md sm:top-3 sm:right-3 sm:gap-2 sm:px-2.5 sm:py-1.5 sm:text-xs">
-        <div className="flex rounded border border-slate-700 bg-slate-950/80 p-0.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('hangar')}
-            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
-              viewMode === 'hangar'
-                ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Hangar
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('flight')}
-            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
-              viewMode === 'flight'
-                ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            In-Flight
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowLiftRibbon(!showLiftRibbon)}
-          className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 sm:py-1 ${
-            showLiftRibbon
-              ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40'
-              : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Lift Ribbon
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowCgNp(!showCgNp)}
-          className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 sm:py-1 ${
-            showCgNp
-              ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-              : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          CG / NP
-        </button>
-        {showCgNp && (
-          <div className="hidden items-center gap-2.5 border-l border-slate-700 pl-2.5 sm:flex">
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-green-500 shadow-[0_0_8px_#22c55e]" />
-              CG
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
-              NP
-            </span>
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-col gap-2 sm:inset-x-3 sm:top-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">{topLeftHud}</div>
+        <div className="pointer-events-auto flex w-fit shrink-0 flex-wrap items-center justify-end gap-1 self-end rounded-lg border border-slate-700/80 bg-slate-900/85 px-1.5 py-1 text-[11px] text-slate-200 backdrop-blur-md sm:gap-2 sm:self-auto sm:px-2.5 sm:py-1.5 sm:text-xs">
+          <div className="flex rounded border border-slate-700 bg-slate-950/80 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('hangar')}
+              className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
+                viewMode === 'hangar'
+                  ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Hangar
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('flight')}
+              className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 ${
+                viewMode === 'flight'
+                  ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              In-Flight
+            </button>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => setShowLiftRibbon(!showLiftRibbon)}
+            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 sm:py-1 ${
+              showLiftRibbon
+                ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40'
+                : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Lift Ribbon
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCgNp(!showCgNp)}
+            className={`cursor-pointer rounded px-1.5 py-0.5 font-medium transition sm:px-2 sm:py-1 ${
+              showCgNp
+                ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            CG / NP
+          </button>
+          {showCgNp && (
+            <div className="hidden items-center gap-2.5 border-l border-slate-700 pl-2.5 sm:flex">
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-green-500 shadow-[0_0_8px_#22c55e]" />
+                CG
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+                NP
+              </span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import benchmarkData from '../../benchmark/benchmark_cases.json';
 import { analyze } from '../physics/analyze.ts';
 import {
@@ -63,6 +63,7 @@ interface EquationCardProps {
   equations: string[];
   glossary: GlossaryEntry[];
   liveValues: LiveChip[];
+  note?: ReactNode;
 }
 
 function EquationCard({
@@ -72,6 +73,7 @@ function EquationCard({
   equations,
   glossary,
   liveValues,
+  note,
 }: EquationCardProps) {
   return (
     <article className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-4 shadow-sm">
@@ -133,6 +135,12 @@ function EquationCard({
           ))}
         </div>
       </div>
+
+      {note && (
+        <div className="mt-2.5 rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-2 text-[11px] leading-relaxed text-slate-400">
+          {note}
+        </div>
+      )}
     </article>
   );
 }
@@ -276,6 +284,23 @@ export function PhysicsReferenceView() {
                 },
                 { label: 'Mach', value: output.mach.toFixed(3) },
               ]}
+              note={
+                <>
+                  <span className="font-semibold text-slate-300">
+                    Airfoil Camber Proxy Note ({activePreset.shortName}):
+                  </span>{' '}
+                  The thin-airfoil VLM evaluates closed-form NACA 4-digit camber
+                  slopes (<MathFormula tex="dz/dx" />) as calibrated aerodynamic
+                  proxies for proprietary/tabulated production sections (Cirrus
+                  Roncz, Wortmann FX S02-196/60-126, Pipistrel IMD 029-b), while
+                  real thickness (<MathFormula tex="t/c" />) and laminar drag
+                  are captured separately via Raymer form factor and preset{' '}
+                  <MathFormula tex="k_{\text{lam}}" />.{' '}
+                  <span className="text-sky-300/90">
+                    {activePreset.airfoilProxyNote}.
+                  </span>
+                </>
+              }
             />
 
             {/* 02. Wing Planform Geometry & MAC */}

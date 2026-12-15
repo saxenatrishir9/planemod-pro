@@ -18,6 +18,7 @@ export interface AircraftPreset {
   name: string;
   propulsionTag: string;
   summary: string;
+  airfoilProxyNote: string;
   config: AircraftConfig;
   flight: FlightState;
 }
@@ -29,6 +30,7 @@ export const AIRCRAFT_PRESETS: Record<PresetId, AircraftPreset> = {
     name: 'Cessna 172S Skyhawk',
     propulsionTag: 'Fixed-Pitch',
     summary: '4-seat high-wing trainer · 180 hp Lycoming IO-360',
+    airfoilProxyNote: 'Production airfoil: NACA 2412 (direct analytical match)',
     config: { ...C172S_BASELINE_CONFIG },
     flight: { ...C172S_BASELINE_FLIGHT },
   },
@@ -39,6 +41,8 @@ export const AIRCRAFT_PRESETS: Record<PresetId, AircraftPreset> = {
     name: 'Cirrus SR22 (G6)',
     propulsionTag: 'Const-Speed',
     summary: 'High-speed composite low-wing · 310 hp Continental IO-550',
+    airfoilProxyNote:
+      'Production wing: Proprietary John Roncz section — modeled via NACA camber proxy + composite laminar k_lam',
     config: {
       presetId: 'sr22',
       wingMount: 'low',
@@ -94,6 +98,8 @@ export const AIRCRAFT_PRESETS: Record<PresetId, AircraftPreset> = {
     name: 'Schleicher ASK-21',
     propulsionTag: 'Glider',
     summary: '2-seat fiberglass training sailplane · T-tail · L/D ~ 33',
+    airfoilProxyNote:
+      'Production wing: Blended Wortmann FX S02-196 (root) → FX 60-126 (tip) — modeled via NACA camber proxy + laminar drag',
     config: {
       presetId: 'ask21',
       wingMount: 'mid',
@@ -149,6 +155,8 @@ export const AIRCRAFT_PRESETS: Record<PresetId, AircraftPreset> = {
     name: 'Pipistrel Velis Electro',
     propulsionTag: 'Electric',
     summary: '2-seat EASA-certified electric trainer · T-tail · 57.6 kW',
+    airfoilProxyNote:
+      'Production wing: IMD 029-b — modeled via NACA camber proxy + laminar drag',
     config: {
       presetId: 'velis_electro',
       wingMount: 'high',

@@ -125,7 +125,7 @@ export function AlertBadges() {
   const hiddenCount = alerts.length - maxVisible;
 
   return (
-    <div className="pointer-events-none absolute top-2 left-2 z-10 flex max-w-[52%] flex-wrap items-center gap-1 sm:top-3 sm:left-3 sm:max-w-[58%] sm:gap-1.5">
+    <div className="pointer-events-none flex w-full flex-wrap items-center gap-1 sm:w-auto sm:gap-1.5">
       {visibleAlerts.map((a) => {
         const cls =
           a.tone === 'red'
