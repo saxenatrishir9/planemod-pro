@@ -7,9 +7,10 @@ import { AlertBadges } from './ui/AlertBadges.tsx';
 import { AnalyticsDeck, type MobileCockpitTab } from './ui/AnalyticsDeck.tsx';
 import { InputSidebar } from './ui/InputSidebar.tsx';
 import { PhysicsReferenceView } from './ui/PhysicsReferenceView.tsx';
+import { ValidationView } from './ui/ValidationView.tsx';
 import { encodeDesignToQuery } from './ui/urlState.ts';
 
-type WorkspaceView = 'cockpit' | 'physics';
+type WorkspaceView = 'cockpit' | 'physics' | 'validation';
 
 export function App() {
   const [view, setView] = useState<WorkspaceView>('cockpit');
@@ -83,7 +84,7 @@ export function App() {
         </div>
 
         {/* Center: View Switcher Pills */}
-        <nav className="order-3 grid w-full grid-cols-2 items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs font-medium sm:order-2 sm:flex sm:w-auto">
+        <nav className="order-3 grid w-full grid-cols-3 items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs font-medium sm:order-2 sm:flex sm:w-auto">
           <button
             type="button"
             onClick={() => setView('cockpit')}
@@ -105,6 +106,17 @@ export function App() {
             }`}
           >
             Physics &amp; Formulas
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('validation')}
+            className={`cursor-pointer rounded-md px-3 py-1 text-center transition ${
+              view === 'validation'
+                ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Validation
           </button>
         </nav>
 
@@ -183,7 +195,7 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Workspace (unmounts 3D Canvas when viewing Physics & Formulas so GPU usage drops to zero) */}
+      {/* Main Workspace (unmounts 3D Canvas when viewing Physics/Validation so GPU usage drops to zero) */}
       {view === 'cockpit' ? (
         <div className="flex flex-col lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[320px_1fr] lg:grid-rows-[1fr_auto] lg:overflow-hidden">
           <main className="relative h-[44vh] min-h-[280px] w-full shrink-0 lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0">
@@ -200,9 +212,13 @@ export function App() {
             className="lg:col-start-1 lg:row-span-2 lg:row-start-1"
           />
         </div>
-      ) : (
+      ) : view === 'physics' ? (
         <div className="min-w-0 flex-1 lg:min-h-0 lg:overflow-hidden">
           <PhysicsReferenceView />
+        </div>
+      ) : (
+        <div className="min-w-0 flex-1 lg:min-h-0 lg:overflow-hidden">
+          <ValidationView />
         </div>
       )}
     </div>
